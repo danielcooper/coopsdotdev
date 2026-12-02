@@ -94,7 +94,7 @@ export function startScene(canvas) {
   const lamp = new THREE.PointLight(0xffa850, 3.2, 5, 1.1);
   lamp.position.set(0.62, 1.12, -2.35);
   scene.add(lamp);
-  const glow = new THREE.PointLight(0x4dffc8, 0, 2.6, 1);
+  const glow = new THREE.PointLight(0x4dffc8, 1.8, 2.6, 1);
   glow.position.set(1.2, 1.0, -1.95);
   scene.add(glow);
 
@@ -377,70 +377,31 @@ export function startScene(canvas) {
   guy.lLeg = leg(0.1);
   guy.rLeg = leg(-0.1);
 
-  // ---------------------------------------------------------------- choreography
+  // ---------------------------------------------------------------- the guy at work
 
-  const START = new THREE.Vector2(-4.6, -2.0);
-  const SPOT = new THREE.Vector2(1.2, -1.55);
-  const WALK_SPEED = 1.15;
-  const WALK_LEN = START.distanceTo(SPOT);
-  const WALK_END = WALK_LEN / WALK_SPEED;
-  const HEADING = Math.atan2(SPOT.x - START.x, SPOT.y - START.y);
-  const TURN_END = WALK_END + 0.55;
-  const SIT_END = TURN_END + 0.9;
-  const SCOOT_START = SIT_END + 0.15;
-  const SCOOT_END = SCOOT_START + 0.6;
-  const SCREEN_ON = SCOOT_END + 0.35;
-  const CHAIR_Z = -1.12;
-  const SCOOT = 0.42;
-  const STAND_Y = 0.92;
-  const SEAT_Y = 0.505;
-  chair.position.x = SPOT.x;
+  // He's already settled in at the desk, typing.
+  chair.position.set(1.2, 0, -1.54);
+  guy.root.position.set(1.2, 0, -1.61);
+  guy.root.rotation.y = Math.PI;
+  guy.hips.position.y = 0.505;
+  guy.spine.rotation.x = 0.14;
+  for (const l of [guy.lLeg, guy.rLeg]) {
+    l.joint.rotation.x = -Math.PI / 2;
+    l.mid.rotation.x = Math.PI / 2;
+  }
+  guy.lArm.joint.rotation.z = -0.12;
+  guy.rArm.joint.rotation.z = 0.12;
 
   function pose(t) {
-    const walked = Math.min(t, WALK_END) * WALK_SPEED;
-    const k = walked / WALK_LEN;
-    const walkW = 1 - ramp(t, WALK_END - 0.3, WALK_END + 0.1);
-    const phase = (walked / 1.3) * Math.PI * 2;
-    const s = Math.sin(phase);
-    const sit = ramp(t, TURN_END, SIT_END);
-    const scoot = ramp(t, SCOOT_START, SCOOT_END);
-    const typing = ramp(t, SCOOT_END, SCOOT_END + 0.5);
-
-    // every so often he glances over his shoulder at the viewer
-    const u = (t - SCREEN_ON - 2) % 15;
-    const glance = t > SCREEN_ON + 2 ? bump(u, 11, 12.8, 0.35) : 0;
-
-    chair.position.z = CHAIR_Z - SCOOT * scoot;
-    guy.root.position.set(lerp(START.x, SPOT.x, k), 0, lerp(START.y, SPOT.y, k) + 0.36 * sit - SCOOT * scoot);
-    guy.root.rotation.y = lerp(HEADING, Math.PI, ramp(t, WALK_END - 0.15, TURN_END));
-
-    guy.hips.position.y = lerp(STAND_Y + 0.03 * Math.abs(Math.cos(phase)) * walkW, SEAT_Y, sit);
-    guy.spine.rotation.x = 0.35 * Math.sin(Math.PI * sit) + 0.14 * typing;
-
-    // legs: stride, then fold onto the seat
-    guy.lLeg.joint.rotation.x = 0.5 * s * walkW - (Math.PI / 2) * sit;
-    guy.rLeg.joint.rotation.x = -0.5 * s * walkW - (Math.PI / 2) * sit;
-    guy.lLeg.mid.rotation.x = 0.75 * Math.max(0, s) * walkW + (Math.PI / 2) * sit;
-    guy.rLeg.mid.rotation.x = 0.75 * Math.max(0, -s) * walkW + (Math.PI / 2) * sit;
-
-    // arms: swing, then type
+    // types in bursts; every so often glances over his shoulder at the viewer
     const burst = Math.sin(t * 1.4) > -0.4 ? 1 : 0.15;
-    const tap = (o) => 0.09 * Math.sin(t * 19 + o) * typing * burst;
-    const armPose = (a, swing, o) => {
-      const base = lerp(swing, -0.95, typing);
-      a.joint.rotation.x = base - 0.25 * sit * (1 - typing);
-      a.mid.rotation.x = lerp(-0.2, -0.95, typing) + tap(o);
-      a.joint.rotation.z = 0.12 * Math.sign(a.joint.position.x) * typing;
-    };
-    armPose(guy.lArm, -0.45 * s * walkW, 0);
-    armPose(guy.rArm, 0.45 * s * walkW, 2.1);
-    guy.lArm.joint.rotation.z *= -1;
-    guy.rArm.joint.rotation.z *= -1;
-
-    guy.neck.rotation.x = 0.12 * typing * (1 - glance) + 0.04 * Math.sin(t * 2) * walkW;
+    const glance = bump(t % 15, 11, 12.8, 0.35);
+    for (const [a, o] of [[guy.lArm, 0], [guy.rArm, 2.1]]) {
+      a.joint.rotation.x = -0.95;
+      a.mid.rotation.x = -0.95 + 0.09 * Math.sin(t * 19 + o) * burst;
+    }
+    guy.neck.rotation.x = 0.12 * (1 - glance);
     guy.neck.rotation.y = 1.05 * glance;
-
-    return { screenOn: t >= SCREEN_ON, sinceOn: t - SCREEN_ON, typingBurst: typing * burst };
   }
 
   // ---------------------------------------------------------------- monitor
@@ -449,39 +410,27 @@ export function startScene(canvas) {
   const syntax = ['#5cff8a', '#3fd6ff', '#ffd35c', '#ff7ad9', '#cfd8ff'];
   const lineRng = (i) => rng(i * 7919 + 17);
   let lastScreenKey = '';
-  function drawScreen(state, t) {
-    const lines = Math.floor(Math.max(0, state.sinceOn) * 4.5);
+  function drawScreen(t) {
+    const lines = Math.floor(t * 4.5) + 40; // start with a screenful of code
     const blink = Math.floor(t * 2.5) % 2;
-    const key = !state.screenOn ? 'off' : state.sinceOn < 0.35 ? `boot${Math.floor(state.sinceOn * 30)}` : `${lines}:${blink}`;
+    const key = `${lines}:${blink}`;
     if (key === lastScreenKey) return;
     lastScreenKey = key;
     sg.fillStyle = '#04100c';
     sg.fillRect(0, 0, 64, 48);
-    if (!state.screenOn) {
-      sg.fillStyle = '#141c1c';
-      sg.fillRect(0, 0, 64, 48);
-      sg.fillStyle = '#1e2a2a';
-      sg.fillRect(4, 3, 14, 6);
-    } else if (state.sinceOn < 0.35) {
-      const h = Math.max(1, Math.round(48 * (state.sinceOn / 0.35)));
-      sg.fillStyle = '#e8fff4';
-      sg.fillRect(0, 24 - h / 2, 64, h);
-    } else {
-      const rows = 11;
-      for (let r = 0; r < rows; r++) {
-        const n = Math.max(0, lines - rows + 1 + r);
-        const lr = lineRng(n);
-        let x = 2 + Math.floor(lr() * 4) * 3;
-        const end = r === rows - 1 ? x + Math.floor(lr() * 20) : 64;
-        const words = 1 + Math.floor(lr() * 5);
-        for (let w = 0; w < words && x < Math.min(end, 60); w++) {
-          const len = 2 + Math.floor(lr() * 9);
-          sg.fillStyle = syntax[Math.floor(lr() * syntax.length)];
-          sg.fillRect(x, 2 + r * 4, Math.min(len, 62 - x), 2);
-          x += len + 2;
-        }
-        if (r === rows - 1 && blink) { sg.fillStyle = '#5cff8a'; sg.fillRect(Math.min(x, 60), 2 + r * 4, 2, 3); }
+    const rows = 11;
+    for (let r = 0; r < rows; r++) {
+      const lr = lineRng(lines - rows + 1 + r);
+      let x = 2 + Math.floor(lr() * 4) * 3;
+      const end = r === rows - 1 ? x + Math.floor(lr() * 20) : 64;
+      const words = 1 + Math.floor(lr() * 5);
+      for (let w = 0; w < words && x < Math.min(end, 60); w++) {
+        const len = 2 + Math.floor(lr() * 9);
+        sg.fillStyle = syntax[Math.floor(lr() * syntax.length)];
+        sg.fillRect(x, 2 + r * 4, Math.min(len, 62 - x), 2);
+        x += len + 2;
       }
+      if (r === rows - 1 && blink) { sg.fillStyle = '#5cff8a'; sg.fillRect(Math.min(x, 60), 2 + r * 4, 2, 3); }
     }
     screenTex.needsUpdate = true;
   }
@@ -674,10 +623,10 @@ export function startScene(canvas) {
   }
 
   function frame(t) {
-    const state = pose(t);
+    pose(t);
     for (const cat of cats) cat.update(t);
-    drawScreen(state, t);
-    glow.intensity = state.screenOn && state.sinceOn > 0.2 ? 1.8 + 0.25 * Math.sin(t * 37) * Math.sin(t * 3) : 0;
+    drawScreen(t);
+    glow.intensity = 1.8 + 0.25 * Math.sin(t * 37) * Math.sin(t * 3);
     // wide screens: push the desk right to leave room for the menu on the left
     const wide = clamp01((aspect - 1) / 0.6);
     const drift = reduceMotion ? 0 : 1;
@@ -693,7 +642,7 @@ export function startScene(canvas) {
   // ?t=8 starts the routine 8s in; add &freeze to hold that frame (handy for screenshots).
   const offset = Number.parseFloat(params.get('t')) || 0;
   const frozen = params.has('freeze') || reduceMotion;
-  const restTime = reduceMotion && !params.has('t') ? SCREEN_ON + 3 : offset;
+  const restTime = offset;
 
   resize();
   addEventListener('resize', () => { resize(); if (frozen) frame(restTime); });
