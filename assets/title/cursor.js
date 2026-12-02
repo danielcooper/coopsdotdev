@@ -67,13 +67,18 @@ export function createCursor(canvas, { reduceMotion }) {
     if (reduceMotion) draw(performance.now());
   }
 
+  let active = true;
   if (!reduceMotion) {
     let last = 0;
     (function loop(now) {
-      if (now - last >= 1000 / 30) { last = now; draw(now); }
+      if (active && now - last >= 1000 / 30) { last = now; draw(now); }
       requestAnimationFrame(loop);
     })(0);
   }
 
-  return { resize, confirm() { confirmAt = performance.now(); } };
+  return {
+    resize,
+    confirm() { confirmAt = performance.now(); },
+    setActive(on) { active = on; }, // pause rendering while offscreen
+  };
 }

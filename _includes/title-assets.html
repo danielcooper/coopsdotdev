@@ -1,0 +1,21 @@
+{%- comment -%}
+  Stylesheet + module entry point for the PS1 pages, cache-busted with the build
+  time. The modules import each other by relative path, so the import map
+  rewrites every assets/title module to its versioned URL.
+  Usage: {% include title-assets.html css='/assets/title/x.css' js='/assets/title/x.js' %}
+{%- endcomment -%}
+{%- assign v = site.time | date: '%s' %}
+  <link rel="stylesheet" href="{{ include.css | relative_url }}?v={{ v }}">
+  <script type="importmap">
+  {
+    "imports": {
+      {%- for f in site.static_files %}
+        {%- if f.path contains '/assets/title/' and f.extname == '.js' %}
+      "{{ f.path | relative_url }}": "{{ f.path | relative_url }}?v={{ v }}",
+        {%- endif %}
+      {%- endfor %}
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js"
+    }
+  }
+  </script>
+  <script type="module" src="{{ include.js | relative_url }}?v={{ v }}"></script>

@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="{{ page.lang | default: 'en' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {%- seo -%}
+  {%- feed_meta -%}
+  {%- include title-assets.html css='/assets/title/post.css' js='/assets/title/post.js' %}
+</head>
+<body>
+  <div class="room" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="home" href="{{ '/' | relative_url }}"><span aria-hidden="true">&#9664;</span> {{ site.title }}</a>
+  </header>
+
+  <main>
+    <article class="window">
+      <header class="post-header">
+        <time class="post-date" datetime="{{ page.date | date_to_xmlschema }}">{{ page.date | date: '%Y-%m-%d' }}</time>
+        <h1 class="post-title"><span>{{ page.title }}</span></h1>
+      </header>
+      <div class="post-body">
+        {{ content }}
+      </div>
+    </article>
+
+    <nav class="post-nav" aria-label="More posts">
+      <ul class="menu-list">
+        {%- if page.next %}
+        <li><a class="menu-item" href="{{ page.next.url | relative_url }}"><span class="label">Newer</span> {{ page.next.title }}</a></li>
+        {%- endif %}
+        {%- if page.previous %}
+        <li><a class="menu-item" href="{{ page.previous.url | relative_url }}"><span class="label">Older</span> {{ page.previous.title }}</a></li>
+        {%- endif %}
+        <li><a class="menu-item" href="{{ '/' | relative_url }}"><span class="label">Back</span> Title screen</a></li>
+      </ul>
+    </nav>
+  </main>
+
+  <footer class="post-footer">
+    &copy; {{ 'now' | date: '%Y' }} {{ site.title }} &middot; <a href="{{ '/feed.xml' | relative_url }}">RSS</a>
+  </footer>
+
+  <canvas id="cursor" aria-hidden="true" hidden></canvas>
+</body>
+</html>
