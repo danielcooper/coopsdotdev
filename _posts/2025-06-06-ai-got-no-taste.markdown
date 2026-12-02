@@ -1,5 +1,6 @@
 ---
 title: AI got no taste
+description: "I like AI. It can write code, copy, even a whole onboarding flow. But it's got no taste, and long term is where taste lives."
 ---
 I like AI. Let’s get that out of the way.
 

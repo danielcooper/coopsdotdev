@@ -1,5 +1,6 @@
 ---
 title: It’s Not Debt, It’s a Garden
+description: "\"Technical debt\" is the wrong metaphor, and bad metaphors shape behaviour. It's not debt, it's a garden."
 ---
 
 "FFS, not another blog post about technical debt". 

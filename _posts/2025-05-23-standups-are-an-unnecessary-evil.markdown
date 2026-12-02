@@ -1,3 +1,8 @@
+---
+title: "Standups Are An Unnecessary Evil"
+description: "For most teams, most of the time, the standup is process theatre. What actually matters is connection, so bin the standup and book a coffee instead."
+---
+
 ![Scrum](/assets/images/scrum.png)
 
 I get why they exist. I get the theory:

@@ -1,3 +1,8 @@
+---
+title: "Codespaces Are Good"
+description: "Why we use GitHub Codespaces for everything at Jitty: no local dev machines, no out-of-date onboarding doc, and anyone can ship without the usual setup pain."
+---
+
 Letting anyone ship, without the usual setup pain
 
 One of the most useful decisions we made early on at Jitty was using GitHub Codespaces for everything. No local dev machines. No onboarding doc that’s three weeks out of date. No weird edge case where someone's version of Ruby is haunted and no one knows why.

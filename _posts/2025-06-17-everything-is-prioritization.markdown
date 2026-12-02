@@ -1,3 +1,8 @@
+---
+title: "Everything Is Prioritization"
+description: "You're not bad at time management. Everything is prioritization: you already know it, you just forget."
+---
+
 ![pls](/assets/images/bubbles.jpg)
 
 I’m not good at this.

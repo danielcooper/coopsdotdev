@@ -1,3 +1,8 @@
+---
+title: "Robot Reviews"
+description: "I'd think carefully about letting AI code reviews become the norm. Reviews aren't really about avoiding mistakes; they're how a team understands what it's maintaining."
+---
+
 I'd think carefully about letting AI code reviews become the norm.
 
 Code reviews can be boring, difficult, or both. Everyone hates how long they can take. So why not just automate them away using the power of large language models?

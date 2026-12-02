@@ -2,6 +2,7 @@
 layout: post
 title:  "Relax"
 date:   2025-03-04
+description: "Brian Clough reckoned you can't do anything to the best of your ability unless you relax. For startups, relaxation isn't a reward for success; it's a prerequisite."
 ---
 
 <iframe width="560" height="315" src="https://www.youtube.com/embed/fAzkSor2etc?si=sTLALZTdqQ9iIg_i" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>

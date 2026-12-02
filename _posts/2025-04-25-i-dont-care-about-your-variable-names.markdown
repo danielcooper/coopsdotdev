@@ -1,3 +1,8 @@
+---
+title: "I Dont Care About Your Variable Names"
+description: "PR reviews aren't about taste, they're about trust. Most of the time \"LGTM\" is enough, and it ain't lazy, it's generous."
+---
+
 PR reviews aren’t about taste. They’re about trust.
 
 Every engineer has a PR review horror story. I once worked somewhere where a dev would edit _my_ comments on PRs for spelling.

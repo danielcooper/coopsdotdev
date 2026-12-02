@@ -1,5 +1,6 @@
 ---
 title: Stop being weird about AI
+description: "Engineering leaders have gone from \"let's experiment\" to \"why aren't you using it yet?\" But usage is not value; it only tells you whether the magic button got pressed."
 ---
 
 ![Scrum](/assets/images/truck.gif)

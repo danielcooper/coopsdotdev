@@ -1,3 +1,8 @@
+---
+title: "Burn Your Backlog"
+description: "The backlog ain't a roadmap, it's a graveyard of forgotten promises. Don't prune it, burn it: auto-delete anything older than three months."
+---
+
 ![Burn it down](/assets/images/burn.png)
 
 Every team I’ve ever seen maintains a backlog. Every team I’ve ever been on pretends they’ll get to it someday, and they never do.

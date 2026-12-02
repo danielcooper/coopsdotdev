@@ -1,3 +1,8 @@
+---
+title: "Who Needs Action Items?"
+description: "Most of the useful things that come out of a retro aren't things you do, they're things you realise. So maybe sack off the retro action item."
+---
+
 I kinda think you should just sack off the retro action item.
 
 We all wanna be productive. We wanna do things. Make decisions, move things forward - just like all the startup books say. So we decided, as an industry, that every meeting must justify its existence with a little pile of things to do. Especially retros. 
