@@ -406,18 +406,16 @@ export function startScene(canvas) {
     const scoot = ramp(t, SCOOT_START, SCOOT_END);
     const typing = ramp(t, SCOOT_END, SCOOT_END + 0.5);
 
-    // idle beats once he's settled in: a stretch, then a glance at the viewer
+    // every so often he glances over his shoulder at the viewer
     const u = (t - SCREEN_ON - 2) % 15;
-    const settled = t > SCREEN_ON + 2;
-    const stretch = settled ? bump(u, 7, 9.6, 0.6) : 0;
-    const glance = settled ? bump(u, 12, 13.8, 0.35) : 0;
+    const glance = t > SCREEN_ON + 2 ? bump(u, 11, 12.8, 0.35) : 0;
 
     chair.position.z = CHAIR_Z - SCOOT * scoot;
     guy.root.position.set(lerp(START.x, SPOT.x, k), 0, lerp(START.y, SPOT.y, k) + 0.36 * sit - SCOOT * scoot);
     guy.root.rotation.y = lerp(HEADING, Math.PI, ramp(t, WALK_END - 0.15, TURN_END));
 
     guy.hips.position.y = lerp(STAND_Y + 0.03 * Math.abs(Math.cos(phase)) * walkW, SEAT_Y, sit);
-    guy.spine.rotation.x = 0.35 * Math.sin(Math.PI * sit) + 0.14 * typing - 0.32 * stretch;
+    guy.spine.rotation.x = 0.35 * Math.sin(Math.PI * sit) + 0.14 * typing;
 
     // legs: stride, then fold onto the seat
     guy.lLeg.joint.rotation.x = 0.5 * s * walkW - (Math.PI / 2) * sit;
@@ -425,21 +423,21 @@ export function startScene(canvas) {
     guy.lLeg.mid.rotation.x = 0.75 * Math.max(0, s) * walkW + (Math.PI / 2) * sit;
     guy.rLeg.mid.rotation.x = 0.75 * Math.max(0, -s) * walkW + (Math.PI / 2) * sit;
 
-    // arms: swing, type, stretch
+    // arms: swing, then type
     const burst = Math.sin(t * 1.4) > -0.4 ? 1 : 0.15;
-    const tap = (o) => 0.09 * Math.sin(t * 19 + o) * typing * burst * (1 - stretch);
+    const tap = (o) => 0.09 * Math.sin(t * 19 + o) * typing * burst;
     const armPose = (a, swing, o) => {
       const base = lerp(swing, -0.95, typing);
-      a.joint.rotation.x = lerp(base - 0.25 * sit * (1 - typing), -2.85, stretch);
-      a.mid.rotation.x = lerp(lerp(-0.2, -0.95, typing), -0.25, stretch) + tap(o);
-      a.joint.rotation.z = lerp(0, 0.12 * Math.sign(a.joint.position.x), typing * (1 - stretch));
+      a.joint.rotation.x = base - 0.25 * sit * (1 - typing);
+      a.mid.rotation.x = lerp(-0.2, -0.95, typing) + tap(o);
+      a.joint.rotation.z = 0.12 * Math.sign(a.joint.position.x) * typing;
     };
     armPose(guy.lArm, -0.45 * s * walkW, 0);
     armPose(guy.rArm, 0.45 * s * walkW, 2.1);
     guy.lArm.joint.rotation.z *= -1;
     guy.rArm.joint.rotation.z *= -1;
 
-    guy.neck.rotation.x = 0.12 * typing * (1 - glance) - 0.35 * stretch + 0.04 * Math.sin(t * 2) * walkW;
+    guy.neck.rotation.x = 0.12 * typing * (1 - glance) + 0.04 * Math.sin(t * 2) * walkW;
     guy.neck.rotation.y = 1.05 * glance;
 
     return { screenOn: t >= SCREEN_ON, sinceOn: t - SCREEN_ON, typingBurst: typing * burst };
@@ -488,6 +486,180 @@ export function startScene(canvas) {
     screenTex.needsUpdate = true;
   }
 
+  // ---------------------------------------------------------------- cats
+
+  const TAU = Math.PI * 2;
+  const angleLerp = (a, b, k) => a + ((((b - a) % TAU) + TAU * 1.5) % TAU - Math.PI) * k;
+
+  // Floor rectangles cats steer around: [minX, maxX, minZ, maxZ]
+  const obstacles = [
+    [1.45, 2.1, -2.8, -1.9], // drawer unit
+    [-2.3, -1.0, -2.95, -2.4], // bookshelf
+    [2.2, 2.7, -2.7, -2.2], // plant
+    [0.8, 1.6, -2.15, -1.05], // the guy, his chair and his feet
+  ];
+  const blocked = (x, z) => obstacles.some(([a, b, c, d]) => x > a && x < b && z > c && z < d);
+  const clearPath = (p, q) => {
+    for (let i = 0; i <= 12; i++) if (blocked(lerp(p.x, q.x, i / 12), lerp(p.y, q.y, i / 12))) return false;
+    return true;
+  };
+
+  // A long seeded timetable of idles and walks, so any ?t= gives the same frame.
+  const towardCamera = (p) => Math.atan2(-0.5 - p.x, 2.0 - p.y);
+
+  function catSchedule(seed, start, firstIdle) {
+    const r = rng(seed);
+    const segs = [];
+    let t = 0;
+    let pos = start.clone();
+    let heading = towardCamera(pos) + 0.4;
+    let idle = firstIdle;
+    while (t < 1800) {
+      const roll = r();
+      const type = idle || (roll < 0.45 ? 'sit' : roll < 0.7 ? 'loaf' : 'stand');
+      idle = null;
+      const dur = type === 'loaf' ? 8 + r() * 12 : 2.5 + r() * 6;
+      // settle facing the viewer about half the time, otherwise somewhere nearby
+      const face = r() < 0.55 ? towardCamera(pos) + (r() - 0.5) * 0.8 : heading + (r() - 0.5) * 2;
+      segs.push({ type, t0: t, t1: t + dur, from: pos, heading, face, look: r() * TAU });
+      t += dur;
+      heading = face;
+
+      let to = null;
+      for (let tries = 0; tries < 40 && !to; tries++) {
+        const c = new THREE.Vector2(-1.1 + r() * 3.8, -2.45 + r() * 1.75);
+        if (!blocked(c.x, c.y) && c.distanceTo(pos) > 0.6 && clearPath(pos, c)) to = c;
+      }
+      if (!to) continue;
+      const run = r() < 0.12;
+      const speed = run ? 1.0 : 0.28 + r() * 0.1;
+      const dist = pos.distanceTo(to);
+      const h = Math.atan2(to.x - pos.x, to.y - pos.y);
+      segs.push({ type: run ? 'run' : 'walk', t0: t, t1: t + 0.3 + dist / speed, from: pos, to, dist, speed, heading: h, prevHeading: heading });
+      t += 0.3 + dist / speed;
+      pos = to;
+      heading = h;
+    }
+    return { segs, length: t };
+  }
+
+  function makeCat({ seed, scale, eyes, start, firstIdle }) {
+    const fur = solid(0x1c1a22, 0.18);
+    const eyeMat = basic({ color: eyes });
+    const nose = basic({ color: 0x5a3040 });
+    const root = new THREE.Group();
+    root.scale.setScalar(scale);
+    scene.add(root);
+
+    // Body pivots at the hips so sitting tips the chest up.
+    const pivot = new THREE.Group();
+    root.add(pivot);
+    box(pivot, 0.13, 0.12, 0.3, fur, 0, 0.04, 0.12);
+    const head = new THREE.Group();
+    head.position.set(0, 0.11, 0.27);
+    pivot.add(head);
+    box(head, 0.12, 0.1, 0.1, fur, 0, 0, 0);
+    box(head, 0.06, 0.04, 0.03, fur, 0, -0.025, 0.06);
+    box(head, 0.014, 0.01, 0.006, nose, 0, -0.008, 0.077);
+    for (const x of [-0.038, 0.038]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.06, 4), fur);
+      ear.position.set(x, 0.07, -0.01);
+      ear.rotation.y = Math.PI / 4;
+      head.add(ear);
+    }
+    const eyeL = box(head, 0.03, 0.022, 0.006, eyeMat, -0.03, 0.012, 0.051);
+    const eyeR = box(head, 0.03, 0.022, 0.006, eyeMat, 0.03, 0.012, 0.051);
+
+    const tail = [];
+    let parent = pivot;
+    for (let i = 0; i < 3; i++) {
+      const seg = new THREE.Group();
+      seg.position.set(0, i ? 0 : 0.07, i ? -0.1 : -0.02);
+      parent.add(seg);
+      box(seg, 0.028, 0.028, 0.11, fur, 0, 0, -0.05);
+      tail.push(seg);
+      parent = seg;
+    }
+
+    const leg = (x, z, front) => {
+      const g = new THREE.Group();
+      g.position.set(x, front ? 0 : 0.13, z);
+      (front ? pivot : root).add(g);
+      box(g, 0.035, 0.13, 0.04, fur, 0, -0.065, 0);
+      return g;
+    };
+    const legs = {
+      fl: leg(0.045, 0.23, true), fr: leg(-0.045, 0.23, true),
+      bl: leg(0.045, 0, false), br: leg(-0.045, 0, false),
+    };
+
+    const plan = catSchedule(seed, start, firstIdle);
+    let cursor = 0;
+
+    function update(time) {
+      const t = time % plan.length;
+      if (plan.segs[cursor].t0 > t) cursor = 0;
+      while (plan.segs[cursor].t1 <= t) cursor++;
+      const s = plan.segs[cursor];
+      const local = t - s.t0;
+      const moving = s.type === 'walk' || s.type === 'run';
+
+      let x, z, heading, gait = 0, amp = 0;
+      if (moving) {
+        const k = clamp01((local - 0.3) * s.speed / s.dist);
+        x = lerp(s.from.x, s.to.x, k);
+        z = lerp(s.from.y, s.to.y, k);
+        heading = angleLerp(s.prevHeading, s.heading, ramp(local, 0, 0.3));
+        gait = ((k * s.dist) / (s.type === 'run' ? 0.42 : 0.24)) * TAU;
+        amp = (s.type === 'run' ? 0.8 : 0.5) * ramp(local, 0.15, 0.4);
+      } else {
+        x = s.from.x;
+        z = s.from.y;
+        heading = angleLerp(s.heading, s.face, ramp(local, 0.1, 0.6));
+      }
+      const hold = moving ? 0 : ramp(local, 0, 0.5) * (1 - ramp(local, s.t1 - s.t0 - 0.5, s.t1 - s.t0));
+      const sit = s.type === 'sit' ? hold : 0;
+      const loaf = s.type === 'loaf' ? hold : 0;
+
+      root.position.set(x, 0, z);
+      root.rotation.y = heading;
+
+      const pitch = 0.6 * sit;
+      const hipY = lerp(0.13, 0.05, Math.max(sit, loaf)) + 0.01 * Math.abs(Math.cos(gait)) * amp;
+      pivot.position.y = hipY;
+      pivot.rotation.x = -pitch;
+      legs.bl.position.y = legs.br.position.y = hipY;
+
+      const sw = Math.sin(gait) * amp;
+      const frontLen = (hipY + 0.23 * Math.sin(pitch) + 0.04 * Math.sin(pitch)) / 0.13;
+      for (const [k, dir] of [['fl', 1], ['br', 1], ['fr', -1], ['bl', -1]]) {
+        const g = legs[k];
+        const front = k[0] === 'f';
+        g.rotation.x = dir * sw + (front ? pitch - 1.4 * loaf : -1.35 * Math.max(sit, loaf));
+        g.scale.y = front ? lerp(1, frontLen, sit) * (1 - 0.55 * loaf) : 1;
+      }
+
+      head.rotation.x = pitch * 0.85 + 0.15 * loaf;
+      head.rotation.y = moving ? 0 : 0.7 * Math.sin(time * 0.45 + s.look) * hold * (1 - loaf * 0.6);
+      const blink = ((time + seed) % 4.3) < 0.12 ? 0.15 : 1;
+      eyeL.scale.y = eyeR.scale.y = loaf > 0.5 && Math.sin(time * 0.3 + seed) > 0 ? 0.15 : blink;
+
+      const swish = Math.sin(time * (moving ? 3 : 1.4) + seed);
+      tail[0].rotation.x = lerp(moving ? 1.0 : 0.25, -0.1, Math.max(sit, loaf)) + pitch * 0.9;
+      tail[1].rotation.x = moving ? -0.35 : 0.05;
+      tail[2].rotation.x = moving ? -0.45 : 0.05;
+      tail[0].rotation.y = 0.35 * swish;
+      tail[1].rotation.y = 0.35 * swish + 0.5 * Math.max(sit, loaf);
+      tail[2].rotation.y = 0.4 * Math.sin(time * 1.4 + seed + 1) + 0.6 * Math.max(sit, loaf);
+    }
+    return { update };
+  }
+
+  const cats = [
+    makeCat({ seed: 11, scale: 1.0, eyes: 0xd8ff3a, start: new THREE.Vector2(2.35, -1.3), firstIdle: 'sit' }),
+    makeCat({ seed: 29, scale: 0.85, eyes: 0x7dffb0, start: new THREE.Vector2(0.15, -0.95), firstIdle: 'loaf' }),
+  ];
+
   // ---------------------------------------------------------------- camera & loop
 
   let aspect = 1;
@@ -503,6 +675,7 @@ export function startScene(canvas) {
 
   function frame(t) {
     const state = pose(t);
+    for (const cat of cats) cat.update(t);
     drawScreen(state, t);
     glow.intensity = state.screenOn && state.sinceOn > 0.2 ? 1.8 + 0.25 * Math.sin(t * 37) * Math.sin(t * 3) : 0;
     // wide screens: push the desk right to leave room for the menu on the left
