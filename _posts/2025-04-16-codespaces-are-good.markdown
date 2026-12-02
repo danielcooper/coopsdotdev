@@ -1,6 +1,6 @@
 ---
 title: "Codespaces Are Good"
-description: "Why we use GitHub Codespaces for everything at Jitty: no local dev machines, no out-of-date onboarding doc, and anyone can ship without the usual setup pain."
+description: "Why we put everything on GitHub Codespaces at Jitty: no local dev machines, no out-of-date onboarding doc, and anyone can ship without the usual setup pain."
 ---
 
 Letting anyone ship, without the usual setup pain

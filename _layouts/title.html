@@ -51,7 +51,11 @@
         {%- endfor %}
       {%- else %}
         {%- for link in entry.entries %}
+          {%- if link.url %}
       <li><a class="menu-item" href="{{ link.url }}">{{ link.title }}</a></li>
+          {%- else %}
+      <li class="menu-text">{{ link.title }}</li>
+          {%- endif %}
         {%- endfor %}
       {%- endif %}
       <li><a class="menu-item" href="#" data-back>Back</a></li>

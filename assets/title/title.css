@@ -136,6 +136,7 @@ body {
 }
 .panel .menu-item { font-style: normal; text-transform: none; color: #b9c2ee; line-height: 1.55; }
 .panel .menu-item.is-selected { color: #fff; }
+.panel .menu-text { padding: .02em .15em; line-height: 1.55; color: #eef0ff; text-shadow: .08em .08em 0 #000; }
 .panel .date { margin-right: .6em; font: 700 .78em ui-monospace, Menlo, Consolas, monospace; letter-spacing: .04em; color: #ffd34d; }
 .panel [data-back] { margin-top: .35em; font-style: italic; text-transform: uppercase; }
 
