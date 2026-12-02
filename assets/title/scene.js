@@ -1,0 +1,541 @@
+// Title-screen background: a low-poly guy walks to his desk and gets to work.
+// Everything is built in code (no model files) and rendered at 240 lines tall.
+import * as THREE from 'three';
+import { ps1, makeSnap } from './ps1.js';
+
+const BASE_H = 240;
+const FPS = 30;
+
+// ---------------------------------------------------------------- helpers
+
+function rng(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const R = rng(1337);
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const ramp = (t, a, b) => smooth((t - a) / (b - a));
+const bump = (t, a, b, r) => ramp(t, a, a + r) * (1 - ramp(t, b - r, b));
+
+function shade(hex, f) {
+  const c = (s) => Math.max(0, Math.min(255, Math.round(((hex >> s) & 255) * f)));
+  return `rgb(${c(16)},${c(8)},${c(0)})`;
+}
+
+function canvasTexture(w, h, draw, repeat) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  draw(c.getContext('2d'), w, h);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = t.minFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  t.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) {
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repeat[0], repeat[1]);
+  }
+  return t;
+}
+
+const px = (g, x, y, style) => { g.fillStyle = style; g.fillRect(x, y, 1, 1); };
+
+function noiseTex(hex, amount = 0.1, size = 16, repeat) {
+  return canvasTexture(size, size, (g) => {
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) px(g, x, y, shade(hex, 1 + (R() - 0.5) * 2 * amount));
+  }, repeat);
+}
+
+// ---------------------------------------------------------------- scene
+
+export function startScene(canvas) {
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'low-power' });
+  } catch {
+    return null;
+  }
+  renderer.setPixelRatio(1);
+
+  const params = new URLSearchParams(location.search);
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const snap = makeSnap();
+  const lambert = (opts) => ps1(new THREE.MeshLambertMaterial(opts), snap);
+  const basic = (opts) => ps1(new THREE.MeshBasicMaterial(opts), snap);
+  const solid = (hex, amount = 0.08) => lambert({ map: noiseTex(hex, amount) });
+  const box = (parent, w, h, d, mat, x = 0, y = 0, z = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    parent.add(m);
+    return m;
+  };
+
+  const FOG = 0x0a0818;
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(FOG);
+  scene.fog = new THREE.Fog(FOG, 4.5, 11);
+  const camera = new THREE.PerspectiveCamera(50, 4 / 3, 0.1, 40);
+
+  // --- lights: moonlight through the window, a warm desk lamp, the monitor glow
+  scene.add(new THREE.HemisphereLight(0x5a64a8, 0x1c1424, 1.1));
+  const moon = new THREE.DirectionalLight(0x8fa6ff, 1.3);
+  moon.position.set(2.5, 3.5, -5);
+  moon.target.position.set(0.6, 0, -0.8);
+  scene.add(moon, moon.target);
+  const fill = new THREE.DirectionalLight(0x6a5878, 0.6);
+  fill.position.set(-3, 2.5, 4);
+  scene.add(fill);
+  const lamp = new THREE.PointLight(0xffa850, 3.2, 5, 1.1);
+  lamp.position.set(0.62, 1.12, -2.35);
+  scene.add(lamp);
+  const glow = new THREE.PointLight(0x4dffc8, 0, 2.6, 1);
+  glow.position.set(1.2, 1.0, -1.95);
+  scene.add(glow);
+
+  // --- room
+  const floorTex = canvasTexture(32, 32, (g) => {
+    const tones = [0x6b4428, 0x5c3a22, 0x744b2c, 0x633f25];
+    for (let row = 0; row < 4; row++) {
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 32; x++) {
+        px(g, x, row * 8 + y, shade(tones[row], 0.9 + R() * 0.2 - (y === 7 ? 0.35 : 0)));
+      }
+      g.fillStyle = shade(tones[row], 0.55);
+      g.fillRect((row * 13 + 5) % 32, row * 8, 1, 8);
+    }
+  }, [6, 6]);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(12, 12, 12, 12), lambert({ map: floorTex }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.z = 0.5;
+  scene.add(floor);
+
+  const wallTex = canvasTexture(16, 16, (g) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const stripe = x % 8 === 0 ? 0.82 : x % 8 === 4 ? 0.93 : 1;
+      px(g, x, y, shade(0x4a4062, stripe * (0.95 + R() * 0.1)));
+    }
+  }, [8, 2.2]);
+  const wallMat = lambert({ map: wallTex });
+  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(12, 3.2, 12, 4), wallMat);
+  backWall.position.set(0, 1.6, -2.9);
+  scene.add(backWall);
+  const sideWall = new THREE.Mesh(new THREE.PlaneGeometry(6, 3.2, 6, 4), wallMat);
+  sideWall.rotation.y = -Math.PI / 2;
+  sideWall.position.set(3.1, 1.6, 0.1);
+  scene.add(sideWall);
+  const trim = solid(0xcfc6b4, 0.05);
+  box(scene, 12, 0.12, 0.03, trim, 0, 0.06, -2.88);
+  box(scene, 0.03, 0.12, 6, trim, 3.08, 0.06, 0.1);
+
+  // window with a night sky
+  const skyTex = canvasTexture(32, 24, (g) => {
+    for (let y = 0; y < 24; y++) {
+      g.fillStyle = shade(0x0d1848, 1 + (y / 24) * 0.9);
+      g.fillRect(0, y, 32, 1);
+    }
+    for (let i = 0; i < 14; i++) px(g, Math.floor(R() * 32), Math.floor(R() * 14), '#cfd8ff');
+    g.fillStyle = '#f4f0d0';
+    g.fillRect(23, 4, 4, 4);
+    g.fillRect(22, 5, 6, 2);
+    g.fillStyle = '#0d1848';
+    g.fillRect(25, 4, 2, 2);
+    for (let x = 0, b = 0; x < 32; x += 3 + b) {
+      b = Math.floor(R() * 3);
+      const h = 4 + Math.floor(R() * 7);
+      g.fillStyle = '#070a1e';
+      g.fillRect(x, 24 - h, 3 + b, h);
+      for (let wy = 24 - h + 1; wy < 23; wy += 2) for (let wx = x + 1; wx < x + 2 + b; wx += 2) {
+        if (R() < 0.35) px(g, wx, wy, '#ffd36a');
+      }
+    }
+  });
+  const sky = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.85), basic({ map: skyTex, fog: false }));
+  sky.position.set(1.2, 1.78, -2.895);
+  scene.add(sky);
+  const frameMat = solid(0xd8d0c0, 0.05);
+  box(scene, 1.22, 0.07, 0.08, frameMat, 1.2, 2.2, -2.87);
+  box(scene, 1.22, 0.07, 0.08, frameMat, 1.2, 1.36, -2.87);
+  box(scene, 0.07, 0.85, 0.08, frameMat, 0.62, 1.78, -2.87);
+  box(scene, 0.07, 0.85, 0.08, frameMat, 1.78, 1.78, -2.87);
+  box(scene, 0.04, 0.85, 0.05, frameMat, 1.2, 1.78, -2.87);
+  box(scene, 1.1, 0.04, 0.05, frameMat, 1.2, 1.8, -2.87);
+  box(scene, 1.34, 0.04, 0.16, frameMat, 1.2, 1.32, -2.84);
+
+  // poster
+  const posterTex = canvasTexture(16, 22, (g) => {
+    for (let y = 0; y < 22; y++) { g.fillStyle = shade(0x2a1050, 1 + y * 0.12); g.fillRect(0, y, 16, 1); }
+    g.fillStyle = '#ffb347';
+    g.fillRect(5, 6, 6, 6);
+    g.fillRect(4, 7, 8, 4);
+    g.fillStyle = '#ff5e7a';
+    for (let y = 9; y < 12; y += 2) g.fillRect(3, y, 10, 1);
+    g.fillStyle = '#12082a';
+    g.beginPath(); g.moveTo(0, 22); g.lineTo(5, 13); g.lineTo(9, 17); g.lineTo(12, 12); g.lineTo(16, 18); g.lineTo(16, 22); g.fill();
+    g.strokeStyle = '#e8e0ff'; g.lineWidth = 1; g.strokeRect(0.5, 0.5, 15, 21);
+  });
+  const poster = new THREE.Mesh(new THREE.PlaneGeometry(0.55, 0.75), lambert({ map: posterTex }));
+  poster.position.set(-0.3, 1.62, -2.885);
+  scene.add(poster);
+
+  // bookshelf
+  const darkWood = solid(0x4a2e1c, 0.1);
+  const shelf = new THREE.Group();
+  shelf.position.set(-1.65, 0, -2.72);
+  scene.add(shelf);
+  box(shelf, 0.04, 1.9, 0.32, darkWood, -0.5, 0.95, 0);
+  box(shelf, 0.04, 1.9, 0.32, darkWood, 0.5, 0.95, 0);
+  box(shelf, 1.04, 1.9, 0.02, darkWood, 0, 0.95, -0.15);
+  const bookColours = [0x8c2b2b, 0x2b4f8c, 0x2f7a4a, 0xc29a3a, 0x6a3a7a, 0xd8d0c0, 0x3a3a3a, 0xb85a2a];
+  for (const y of [0.04, 0.5, 0.96, 1.42, 1.88]) {
+    box(shelf, 1.0, 0.04, 0.3, darkWood, 0, y, 0);
+    if (y > 1.8) continue;
+    let x = -0.46;
+    while (x < 0.4) {
+      const w = 0.04 + R() * 0.05;
+      const h = 0.26 + R() * 0.12;
+      if (R() < 0.12) { x += 0.08; continue; }
+      const book = box(shelf, w, h, 0.22, solid(bookColours[Math.floor(R() * bookColours.length)], 0.12), x + w / 2, y + 0.02 + h / 2, 0.02);
+      if (R() < 0.15) book.rotation.z = 0.25;
+      x += w + 0.005;
+    }
+  }
+
+  // rug
+  const rugTex = canvasTexture(32, 24, (g) => {
+    for (let y = 0; y < 24; y++) for (let x = 0; x < 32; x++) {
+      const edge = Math.min(x, y, 31 - x, 23 - y);
+      const diamond = (Math.abs(x - 16) + Math.abs(y - 12)) % 6 < 2;
+      const hex = edge < 2 ? 0x2a2a5a : edge < 3 ? 0xd8b060 : diamond ? 0xd8b060 : 0x8a2a2a;
+      px(g, x, y, shade(hex, 0.9 + R() * 0.2));
+    }
+  });
+  const rug = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.6, 4, 3), lambert({ map: rugTex }));
+  rug.rotation.x = -Math.PI / 2;
+  rug.position.set(1.0, 0.012, -1.25);
+  scene.add(rug);
+
+  // desk
+  const deskWood = canvasTexture(32, 8, (g) => {
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 32; x++) {
+      px(g, x, y, shade(0x8a5a34, 0.92 + 0.12 * Math.sin(x * 0.7 + y * 2.1) + R() * 0.06));
+    }
+  });
+  const deskMat = lambert({ map: deskWood });
+  const desk = new THREE.Group();
+  desk.position.set(1.2, 0, -2.35);
+  scene.add(desk);
+  box(desk, 1.6, 0.05, 0.7, deskMat, 0, 0.74, 0);
+  for (const [x, z] of [[-0.76, -0.31], [-0.76, 0.31]]) box(desk, 0.05, 0.72, 0.05, deskMat, x, 0.36, z);
+  box(desk, 0.42, 0.72, 0.66, deskMat, 0.57, 0.36, 0);
+  const handle = solid(0xc0c0c0, 0.05);
+  for (const y of [0.58, 0.36, 0.14]) {
+    box(desk, 0.38, 0.005, 0.01, darkWood, 0.57, y + 0.11, 0.335);
+    box(desk, 0.1, 0.02, 0.02, handle, 0.57, y, 0.34);
+  }
+
+  // computer
+  const beige = solid(0xcfc4a8, 0.06);
+  box(desk, 0.22, 0.03, 0.2, beige, 0, 0.78, -0.08);
+  box(desk, 0.44, 0.38, 0.4, beige, 0, 0.98, -0.08);
+  box(desk, 0.3, 0.28, 0.18, beige, 0, 0.96, -0.36);
+  const screenCanvas = document.createElement('canvas');
+  screenCanvas.width = 64;
+  screenCanvas.height = 48;
+  const screenTex = new THREE.CanvasTexture(screenCanvas);
+  screenTex.magFilter = screenTex.minFilter = THREE.NearestFilter;
+  screenTex.generateMipmaps = false;
+  screenTex.colorSpace = THREE.SRGBColorSpace;
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.27), basic({ map: screenTex }));
+  screen.position.set(0, 0.99, 0.125);
+  desk.add(screen);
+  box(desk, 0.18, 0.4, 0.42, beige, -0.58, 0.97, -0.08); // tower
+  box(desk, 0.12, 0.012, 0.004, solid(0x404040), -0.58, 1.08, 0.13);
+  box(desk, 0.02, 0.02, 0.004, basic({ color: 0x40ff60 }), -0.62, 0.84, 0.13);
+  const keyTex = canvasTexture(24, 8, (g) => {
+    g.fillStyle = '#8f8670'; g.fillRect(0, 0, 24, 8);
+    for (let y = 1; y < 7; y += 2) for (let x = 1; x < 23; x += 2) px(g, x, y, '#ddd4bc');
+    g.fillStyle = '#ddd4bc'; g.fillRect(6, 7, 12, 1);
+  });
+  const keyboard = box(desk, 0.44, 0.025, 0.15, [beige, beige, lambert({ map: keyTex }), beige, beige, beige], 0, 0.775, 0.22);
+  keyboard.rotation.x = 0.05;
+  box(desk, 0.06, 0.02, 0.1, beige, 0.33, 0.775, 0.22); // mouse
+
+  // desk clutter: mug, papers, lamp
+  const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.1, 7), solid(0xc23a3a, 0.08));
+  mug.position.set(0.45, 0.815, 0.12);
+  desk.add(mug);
+  const paper = solid(0xeeeeee, 0.03);
+  box(desk, 0.21, 0.02, 0.29, paper, -0.32, 0.775, 0.16).rotation.y = 0.2;
+  const lampMat = solid(0x2a4a3a, 0.08);
+  const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.03, 8), lampMat);
+  lampBase.position.set(-0.62, 0.78, 0.0);
+  desk.add(lampBase);
+  box(desk, 0.025, 0.4, 0.025, lampMat, -0.62, 0.98, 0.0).rotation.x = 0.15;
+  const shadeMesh = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.15, 8, 1, true), ps1(new THREE.MeshLambertMaterial({ color: 0x2a4a3a, side: THREE.DoubleSide }), snap));
+  shadeMesh.position.set(-0.6, 1.17, 0.06);
+  shadeMesh.rotation.x = 0.5;
+  desk.add(shadeMesh);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 4), basic({ color: 0xfff0b0 }));
+  bulb.position.set(-0.6, 1.13, 0.08);
+  desk.add(bulb);
+
+  // plant
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.11, 0.28, 7), solid(0xb5633a, 0.1));
+  pot.position.set(2.45, 0.14, -2.45);
+  scene.add(pot);
+  const leafMat = solid(0x2f7a3a, 0.15);
+  for (let i = 0; i < 7; i++) {
+    const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.55, 4), leafMat);
+    const a = (i / 7) * Math.PI * 2;
+    leaf.position.set(2.45 + Math.cos(a) * 0.08, 0.5, -2.45 + Math.sin(a) * 0.08);
+    leaf.rotation.set(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5);
+    scene.add(leaf);
+  }
+
+  // office chair
+  const fabric = solid(0x30364a, 0.1);
+  const metal = solid(0x7a7a80, 0.05);
+  const chair = new THREE.Group();
+  scene.add(chair);
+  box(chair, 0.46, 0.06, 0.46, fabric, 0, 0.39, 0);
+  box(chair, 0.42, 0.3, 0.06, fabric, 0, 0.62, 0.24).rotation.x = -0.08;
+  box(chair, 0.05, 0.2, 0.05, metal, 0, 0.45, 0.24);
+  box(chair, 0.05, 0.32, 0.05, metal, 0, 0.2, 0);
+  for (let i = 0; i < 5; i++) {
+    const leg = box(chair, 0.3, 0.035, 0.05, metal, 0, 0.05, 0);
+    leg.rotation.y = (i / 5) * Math.PI * 2;
+    leg.translateX(0.15);
+  }
+
+  // --- the guy
+  const skin = 0xe0ac88, hair = 0x3a2618;
+  const skinMat = solid(skin, 0.05);
+  const hairMat = solid(hair, 0.15);
+  const faceMat = lambert({ map: canvasTexture(16, 16, (g) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(g, x, y, shade(skin, 0.97 + R() * 0.06));
+    g.fillStyle = shade(hair, 1); g.fillRect(0, 0, 16, 3); g.fillRect(0, 3, 3, 2); g.fillRect(11, 3, 5, 1);
+    g.fillStyle = shade(hair, 1.2); g.fillRect(3, 5, 3, 1); g.fillRect(10, 5, 3, 1);
+    g.fillStyle = '#f4f4f4'; g.fillRect(3, 7, 3, 2); g.fillRect(10, 7, 3, 2);
+    g.fillStyle = '#2a1a14'; g.fillRect(4, 7, 2, 2); g.fillRect(10, 7, 2, 2);
+    g.fillStyle = shade(skin, 0.78); g.fillRect(7, 8, 2, 3);
+    g.fillStyle = '#9a5248'; g.fillRect(6, 12, 4, 1);
+    g.fillStyle = shade(skin, 0.85); g.fillRect(5, 15, 6, 1);
+  }) });
+  const plaid = lambert({ map: canvasTexture(8, 8, (g) => {
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+      const v = (x % 8 < 2 ? 0.65 : 1) * (y % 8 < 2 ? 0.65 : 1) * (x % 8 === 5 || y % 8 === 5 ? 1.35 : 1);
+      px(g, x, y, shade(0x9a2e2a, v * (0.95 + R() * 0.1)));
+    }
+  }, [2, 2]) });
+  const jeans = solid(0x3a5282, 0.12);
+  const shoe = solid(0x262222, 0.1);
+
+  const guy = { root: new THREE.Group() };
+  scene.add(guy.root);
+  guy.hips = new THREE.Group();
+  guy.root.add(guy.hips);
+  box(guy.hips, 0.36, 0.16, 0.22, jeans, 0, 0.03, 0);
+  guy.spine = new THREE.Group();
+  guy.hips.add(guy.spine);
+  box(guy.spine, 0.4, 0.5, 0.22, plaid, 0, 0.32, 0);
+  box(guy.spine, 0.1, 0.06, 0.1, skinMat, 0, 0.6, 0);
+  guy.neck = new THREE.Group();
+  guy.neck.position.y = 0.6;
+  guy.spine.add(guy.neck);
+  box(guy.neck, 0.22, 0.26, 0.24, [skinMat, skinMat, hairMat, skinMat, faceMat, hairMat], 0, 0.15, 0);
+  box(guy.neck, 0.24, 0.07, 0.26, hairMat, 0, 0.3, -0.005);
+  box(guy.neck, 0.24, 0.16, 0.05, hairMat, 0, 0.21, -0.115);
+
+  const limb = (parent, side, y, upper, lower, end, upperLen, lowerLen, sizes) => {
+    const joint = new THREE.Group();
+    joint.position.set(side, y, 0);
+    parent.add(joint);
+    box(joint, sizes[0], upperLen, sizes[1], upper, 0, -upperLen / 2, 0);
+    const mid = new THREE.Group();
+    mid.position.y = -upperLen;
+    joint.add(mid);
+    box(mid, sizes[2], lowerLen, sizes[3], lower, 0, -lowerLen / 2, 0);
+    return { joint, mid };
+  };
+  const arm = (side) => {
+    const a = limb(guy.spine, side, 0.52, plaid, skinMat, null, 0.29, 0.25, [0.11, 0.12, 0.09, 0.09]);
+    box(a.mid, 0.08, 0.08, 0.09, skinMat, 0, -0.29, 0.01);
+    return a;
+  };
+  const leg = (side) => {
+    const l = limb(guy.hips, side, 0, jeans, jeans, null, 0.45, 0.44, [0.16, 0.18, 0.14, 0.15]);
+    box(l.mid, 0.14, 0.07, 0.25, shoe, 0, -0.45, 0.04);
+    return l;
+  };
+  guy.lArm = arm(0.26);
+  guy.rArm = arm(-0.26);
+  guy.lLeg = leg(0.1);
+  guy.rLeg = leg(-0.1);
+
+  // ---------------------------------------------------------------- choreography
+
+  const START = new THREE.Vector2(-4.6, -2.0);
+  const SPOT = new THREE.Vector2(1.2, -1.55);
+  const WALK_SPEED = 1.15;
+  const WALK_LEN = START.distanceTo(SPOT);
+  const WALK_END = WALK_LEN / WALK_SPEED;
+  const HEADING = Math.atan2(SPOT.x - START.x, SPOT.y - START.y);
+  const TURN_END = WALK_END + 0.55;
+  const SIT_END = TURN_END + 0.9;
+  const SCOOT_START = SIT_END + 0.15;
+  const SCOOT_END = SCOOT_START + 0.6;
+  const SCREEN_ON = SCOOT_END + 0.35;
+  const CHAIR_Z = -1.12;
+  const SCOOT = 0.42;
+  const STAND_Y = 0.92;
+  const SEAT_Y = 0.505;
+  chair.position.x = SPOT.x;
+
+  function pose(t) {
+    const walked = Math.min(t, WALK_END) * WALK_SPEED;
+    const k = walked / WALK_LEN;
+    const walkW = 1 - ramp(t, WALK_END - 0.3, WALK_END + 0.1);
+    const phase = (walked / 1.3) * Math.PI * 2;
+    const s = Math.sin(phase);
+    const sit = ramp(t, TURN_END, SIT_END);
+    const scoot = ramp(t, SCOOT_START, SCOOT_END);
+    const typing = ramp(t, SCOOT_END, SCOOT_END + 0.5);
+
+    // idle beats once he's settled in: a stretch, then a glance at the viewer
+    const u = (t - SCREEN_ON - 2) % 15;
+    const settled = t > SCREEN_ON + 2;
+    const stretch = settled ? bump(u, 7, 9.6, 0.6) : 0;
+    const glance = settled ? bump(u, 12, 13.8, 0.35) : 0;
+
+    chair.position.z = CHAIR_Z - SCOOT * scoot;
+    guy.root.position.set(lerp(START.x, SPOT.x, k), 0, lerp(START.y, SPOT.y, k) + 0.36 * sit - SCOOT * scoot);
+    guy.root.rotation.y = lerp(HEADING, Math.PI, ramp(t, WALK_END - 0.15, TURN_END));
+
+    guy.hips.position.y = lerp(STAND_Y + 0.03 * Math.abs(Math.cos(phase)) * walkW, SEAT_Y, sit);
+    guy.spine.rotation.x = 0.35 * Math.sin(Math.PI * sit) + 0.14 * typing - 0.32 * stretch;
+
+    // legs: stride, then fold onto the seat
+    guy.lLeg.joint.rotation.x = 0.5 * s * walkW - (Math.PI / 2) * sit;
+    guy.rLeg.joint.rotation.x = -0.5 * s * walkW - (Math.PI / 2) * sit;
+    guy.lLeg.mid.rotation.x = 0.75 * Math.max(0, s) * walkW + (Math.PI / 2) * sit;
+    guy.rLeg.mid.rotation.x = 0.75 * Math.max(0, -s) * walkW + (Math.PI / 2) * sit;
+
+    // arms: swing, type, stretch
+    const burst = Math.sin(t * 1.4) > -0.4 ? 1 : 0.15;
+    const tap = (o) => 0.09 * Math.sin(t * 19 + o) * typing * burst * (1 - stretch);
+    const armPose = (a, swing, o) => {
+      const base = lerp(swing, -0.95, typing);
+      a.joint.rotation.x = lerp(base - 0.25 * sit * (1 - typing), -2.85, stretch);
+      a.mid.rotation.x = lerp(lerp(-0.2, -0.95, typing), -0.25, stretch) + tap(o);
+      a.joint.rotation.z = lerp(0, 0.12 * Math.sign(a.joint.position.x), typing * (1 - stretch));
+    };
+    armPose(guy.lArm, -0.45 * s * walkW, 0);
+    armPose(guy.rArm, 0.45 * s * walkW, 2.1);
+    guy.lArm.joint.rotation.z *= -1;
+    guy.rArm.joint.rotation.z *= -1;
+
+    guy.neck.rotation.x = 0.12 * typing * (1 - glance) - 0.35 * stretch + 0.04 * Math.sin(t * 2) * walkW;
+    guy.neck.rotation.y = 1.05 * glance;
+
+    return { screenOn: t >= SCREEN_ON, sinceOn: t - SCREEN_ON, typingBurst: typing * burst };
+  }
+
+  // ---------------------------------------------------------------- monitor
+
+  const sg = screenCanvas.getContext('2d');
+  const syntax = ['#5cff8a', '#3fd6ff', '#ffd35c', '#ff7ad9', '#cfd8ff'];
+  const lineRng = (i) => rng(i * 7919 + 17);
+  let lastScreenKey = '';
+  function drawScreen(state, t) {
+    const lines = Math.floor(Math.max(0, state.sinceOn) * 4.5);
+    const blink = Math.floor(t * 2.5) % 2;
+    const key = !state.screenOn ? 'off' : state.sinceOn < 0.35 ? `boot${Math.floor(state.sinceOn * 30)}` : `${lines}:${blink}`;
+    if (key === lastScreenKey) return;
+    lastScreenKey = key;
+    sg.fillStyle = '#04100c';
+    sg.fillRect(0, 0, 64, 48);
+    if (!state.screenOn) {
+      sg.fillStyle = '#141c1c';
+      sg.fillRect(0, 0, 64, 48);
+      sg.fillStyle = '#1e2a2a';
+      sg.fillRect(4, 3, 14, 6);
+    } else if (state.sinceOn < 0.35) {
+      const h = Math.max(1, Math.round(48 * (state.sinceOn / 0.35)));
+      sg.fillStyle = '#e8fff4';
+      sg.fillRect(0, 24 - h / 2, 64, h);
+    } else {
+      const rows = 11;
+      for (let r = 0; r < rows; r++) {
+        const n = Math.max(0, lines - rows + 1 + r);
+        const lr = lineRng(n);
+        let x = 2 + Math.floor(lr() * 4) * 3;
+        const end = r === rows - 1 ? x + Math.floor(lr() * 20) : 64;
+        const words = 1 + Math.floor(lr() * 5);
+        for (let w = 0; w < words && x < Math.min(end, 60); w++) {
+          const len = 2 + Math.floor(lr() * 9);
+          sg.fillStyle = syntax[Math.floor(lr() * syntax.length)];
+          sg.fillRect(x, 2 + r * 4, Math.min(len, 62 - x), 2);
+          x += len + 2;
+        }
+        if (r === rows - 1 && blink) { sg.fillStyle = '#5cff8a'; sg.fillRect(Math.min(x, 60), 2 + r * 4, 2, 3); }
+      }
+    }
+    screenTex.needsUpdate = true;
+  }
+
+  // ---------------------------------------------------------------- camera & loop
+
+  let aspect = 1;
+  function resize() {
+    aspect = innerWidth / innerHeight;
+    const w = Math.max(1, Math.round(BASE_H * aspect));
+    renderer.setSize(w, BASE_H, false);
+    camera.aspect = aspect;
+    camera.fov = aspect < 1 ? 68 : 50;
+    camera.updateProjectionMatrix();
+    snap.value.set(w / 2, BASE_H / 2);
+  }
+
+  function frame(t) {
+    const state = pose(t);
+    drawScreen(state, t);
+    glow.intensity = state.screenOn && state.sinceOn > 0.2 ? 1.8 + 0.25 * Math.sin(t * 37) * Math.sin(t * 3) : 0;
+    // wide screens: push the desk right to leave room for the menu on the left
+    const wide = clamp01((aspect - 1) / 0.6);
+    const drift = reduceMotion ? 0 : 1;
+    camera.position.set(
+      lerp(1.5, -0.5, wide) + 0.25 * Math.sin(t * 0.11) * drift,
+      1.5 + 0.06 * Math.sin(t * 0.17) * drift,
+      lerp(2.4, 2.0, wide),
+    );
+    camera.lookAt(lerp(1.15, 0.2, wide), 0.95, -1.7);
+    renderer.render(scene, camera);
+  }
+
+  // ?t=8 starts the routine 8s in; add &freeze to hold that frame (handy for screenshots).
+  const offset = Number.parseFloat(params.get('t')) || 0;
+  const frozen = params.has('freeze') || reduceMotion;
+  const restTime = reduceMotion && !params.has('t') ? SCREEN_ON + 3 : offset;
+
+  resize();
+  addEventListener('resize', () => { resize(); if (frozen) frame(restTime); });
+
+  if (frozen) {
+    frame(restTime);
+  } else {
+    const start = performance.now();
+    let last = -Infinity;
+    (function loop(now) {
+      requestAnimationFrame(loop);
+      if (now - last < 1000 / FPS - 1) return;
+      last = now;
+      frame(offset + (now - start) / 1000);
+    })(performance.now());
+  }
+  return { renderer };
+}

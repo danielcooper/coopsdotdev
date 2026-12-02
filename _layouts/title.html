@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="{{ page.lang | default: 'en' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ site.title }}</title>
+  {%- seo title=false -%}
+  {%- feed_meta -%}
+  <link rel="stylesheet" href="{{ '/assets/title/title.css' | relative_url }}">
+  <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" } }</script>
+  <script type="module" src="{{ '/assets/title/title.js' | relative_url }}"></script>
+</head>
+<body>
+  <canvas id="scene" aria-hidden="true"></canvas>
+  <div class="crt" aria-hidden="true"></div>
+
+  <div class="ui">
+    <header class="logo">
+      <h1 class="logo-title" data-text="{{ site.title }}">{{ site.title }}</h1>
+      <p class="logo-sub">coops.dev</p>
+    </header>
+
+    <nav class="menu" aria-label="Main menu">
+      <ul class="menu-list">
+        <li><a class="menu-item" href="{{ site.posts.first.url | relative_url }}">Start</a></li>
+        {%- for entry in site.data.menu.entries %}
+          {%- if entry.post_list %}
+        <li><a class="menu-item" href="#panel-words" data-open="words">{{ entry.title }}</a></li>
+          {%- elsif entry.entries %}
+        <li><a class="menu-item" href="#panel-{{ entry.title | slugify }}" data-open="{{ entry.title | slugify }}">{{ entry.title }}</a></li>
+          {%- else %}
+        <li><a class="menu-item" href="{{ entry.url | relative_url }}">{{ entry.title }}</a></li>
+          {%- endif %}
+        {%- endfor %}
+      </ul>
+    </nav>
+
+    <footer class="footer">
+      <p class="hint"><span>&uarr;&darr; Select</span><span>Enter Confirm</span><span>Esc Back</span></p>
+      <p class="copyright">&copy; {{ 'now' | date: '%Y' }} {{ site.title }}</p>
+    </footer>
+  </div>
+
+  {%- for entry in site.data.menu.entries %}
+    {%- if entry.post_list or entry.entries %}
+      {%- if entry.post_list %}{% assign pid = 'words' %}{% else %}{% assign pid = entry.title | slugify %}{% endif %}
+  <section class="panel" id="panel-{{ pid }}" aria-label="{{ entry.title }}">
+    <h2 class="panel-title">{{ entry.title }}</h2>
+    <ul class="menu-list">
+      {%- if entry.post_list %}
+        {%- for post in site.posts %}
+      <li><a class="menu-item" href="{{ post.url | relative_url }}"><span class="date">{{ post.date | date: '%Y-%m-%d' }}</span> {{ post.title }}</a></li>
+        {%- endfor %}
+      {%- else %}
+        {%- for link in entry.entries %}
+      <li><a class="menu-item" href="{{ link.url }}">{{ link.title }}</a></li>
+        {%- endfor %}
+      {%- endif %}
+      <li><a class="menu-item" href="#" data-back>Back</a></li>
+    </ul>
+  </section>
+    {%- endif %}
+  {%- endfor %}
+
+  <canvas id="cursor" aria-hidden="true"></canvas>
+</body>
+</html>
