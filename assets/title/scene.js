@@ -453,46 +453,84 @@ export function startScene(canvas) {
     return true;
   };
 
-  // A long seeded timetable of idles and walks, so any ?t= gives the same frame.
   const towardCamera = (p) => Math.atan2(-0.5 - p.x, 2.0 - p.y);
+  const spot = (r, from, minDist = 0.6) => {
+    for (let tries = 0; tries < 40; tries++) {
+      const c = new THREE.Vector2(-1.1 + r() * 3.8, -2.45 + r() * 1.75);
+      if (!blocked(c.x, c.y) && c.distanceTo(from) > minDist && clearPath(from, c)) return c;
+    }
+    return null;
+  };
 
-  function catSchedule(seed, start, firstIdle) {
+  // Each cat's day: a timetable of idles and walks generated ahead from a seeded
+  // stream, so any ?t= gives the same frame. A tap cuts it, splices in a reaction,
+  // and the timetable carries on from wherever the reaction left the cat.
+  function planner(seed, start, firstIdle) {
     const r = rng(seed);
     const segs = [];
-    let t = 0;
+    let end = 0;
     let pos = start.clone();
     let heading = towardCamera(pos) + 0.4;
-    let idle = firstIdle;
-    while (t < 1800) {
-      const roll = r();
-      const type = idle || (roll < 0.45 ? 'sit' : roll < 0.7 ? 'loaf' : 'stand');
-      idle = null;
-      const dur = type === 'loaf' ? 8 + r() * 12 : 2.5 + r() * 6;
-      // settle facing the viewer about half the time, otherwise somewhere nearby
-      const face = r() < 0.55 ? towardCamera(pos) + (r() - 0.5) * 0.8 : heading + (r() - 0.5) * 2;
-      segs.push({ type, t0: t, t1: t + dur, from: pos, heading, face, look: r() * TAU });
-      t += dur;
-      heading = face;
+    let cursor = 0;
 
-      let to = null;
-      for (let tries = 0; tries < 40 && !to; tries++) {
-        const c = new THREE.Vector2(-1.1 + r() * 3.8, -2.45 + r() * 1.75);
-        if (!blocked(c.x, c.y) && c.distanceTo(pos) > 0.6 && clearPath(pos, c)) to = c;
-      }
-      if (!to) continue;
-      const run = r() < 0.12;
-      const speed = run ? 1.0 : 0.28 + r() * 0.1;
+    const idle = (type, dur, face, extra = {}) => {
+      segs.push({ type, t0: end, t1: end + dur, from: pos, heading, face, look: r() * TAU, ...extra });
+      end += dur;
+      heading = face;
+    };
+    const move = (to, type, speed, extra = {}) => {
       const dist = pos.distanceTo(to);
       const h = Math.atan2(to.x - pos.x, to.y - pos.y);
-      segs.push({ type: run ? 'run' : 'walk', t0: t, t1: t + 0.3 + dist / speed, from: pos, to, dist, speed, heading: h, prevHeading: heading });
-      t += 0.3 + dist / speed;
+      segs.push({ type, t0: end, t1: end + 0.3 + dist / speed, from: pos, to, dist, speed, heading: h, prevHeading: heading, ...extra });
+      end += 0.3 + dist / speed;
       pos = to;
       heading = h;
-    }
-    return { segs, length: t };
+    };
+    const extend = (until) => {
+      while (end < until) {
+        const roll = r();
+        const type = firstIdle || (roll < 0.45 ? 'sit' : roll < 0.7 ? 'loaf' : 'stand');
+        firstIdle = null;
+        // settle facing the viewer about half the time, otherwise somewhere nearby
+        const face = r() < 0.55 ? towardCamera(pos) + (r() - 0.5) * 0.8 : heading + (r() - 0.5) * 2;
+        idle(type, type === 'loaf' ? 8 + r() * 12 : 2.5 + r() * 6, face);
+        const to = spot(r, pos);
+        if (!to) continue;
+        const run = r() < 0.12;
+        move(to, run ? 'run' : 'walk', run ? 1.0 : 0.28 + r() * 0.1);
+      }
+    };
+    extend(600);
+
+    return {
+      at(time) {
+        if (time > end - 60) extend(time + 600);
+        if (segs[cursor].t0 > time) cursor = 0;
+        while (segs[cursor].t1 <= time) cursor++;
+        return segs[cursor];
+      },
+      // Drop everything after `now`; the caller then queues a reaction with idle/move.
+      cut(now, x, z, h) {
+        segs[cursor].t1 = now;
+        segs.length = cursor + 1;
+        end = now;
+        pos = new THREE.Vector2(x, z);
+        heading = h;
+      },
+      idle,
+      move,
+      resume() { extend(end + 600); },
+      get pos() { return pos; },
+    };
   }
 
-  function makeCat({ seed, scale, eyes, start, firstIdle }) {
+  const heartTex = canvasTexture(7, 6, (g) => {
+    ['.XX.XX.', 'XXXXXXX', 'XXXXXXX', '.XXXXX.', '..XXX..', '...X...'].forEach((row, y) => {
+      [...row].forEach((c, x) => { if (c === 'X') px(g, x, y, x === 1 && y === 1 ? '#ffd0dc' : '#ff4f86'); });
+    });
+  });
+
+  function makeCat({ seed, scale, eyes, start, firstIdle, friendly }) {
     const fur = solid(0x1c1a22, 0.18);
     const eyeMat = basic({ color: eyes });
     const nose = basic({ color: 0x5a3040 });
@@ -500,7 +538,7 @@ export function startScene(canvas) {
     root.scale.setScalar(scale);
     scene.add(root);
 
-    // Body pivots at the hips so sitting tips the chest up.
+    // Body pivots at the hips so sitting tips the chest up (and belly-up rolls over).
     const pivot = new THREE.Group();
     root.add(pivot);
     box(pivot, 0.13, 0.12, 0.3, fur, 0, 0.04, 0.12);
@@ -542,18 +580,29 @@ export function startScene(canvas) {
       bl: leg(0.045, 0, false), br: leg(-0.045, 0, false),
     };
 
-    const plan = catSchedule(seed, start, firstIdle);
-    let cursor = 0;
+    // Invisible, generous tap target (cats are only a few pixels tall at 240p).
+    const hitbox = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.45, 0.6), new THREE.MeshBasicMaterial({ visible: false }));
+    hitbox.position.set(0, 0.18, 0.1);
+    root.add(hitbox);
+
+    const hearts = [0, 1].map(() => {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: heartTex, transparent: true, depthWrite: false, fog: false }));
+      s.scale.set(0.09, 0.08, 1);
+      s.visible = false;
+      scene.add(s);
+      return s;
+    });
+
+    const plan = planner(seed, start, firstIdle);
+    const now = { t: 0, x: start.x, z: start.y, heading: 0 };
 
     function update(time) {
-      const t = time % plan.length;
-      if (plan.segs[cursor].t0 > t) cursor = 0;
-      while (plan.segs[cursor].t1 <= t) cursor++;
-      const s = plan.segs[cursor];
-      const local = t - s.t0;
+      const s = plan.at(time);
+      const local = time - s.t0;
+      const dur = s.t1 - s.t0;
       const moving = s.type === 'walk' || s.type === 'run';
 
-      let x, z, heading, gait = 0, amp = 0;
+      let x, z, heading, gait = 0, amp = 0, hop = 0;
       if (moving) {
         const k = clamp01((local - 0.3) * s.speed / s.dist);
         x = lerp(s.from.x, s.to.x, k);
@@ -561,52 +610,99 @@ export function startScene(canvas) {
         heading = angleLerp(s.prevHeading, s.heading, ramp(local, 0, 0.3));
         gait = ((k * s.dist) / (s.type === 'run' ? 0.42 : 0.24)) * TAU;
         amp = (s.type === 'run' ? 0.8 : 0.5) * ramp(local, 0.15, 0.4);
+        if (s.flee) hop = Math.sin(Math.PI * clamp01(local / 0.3)) * 0.12; // startled leap
       } else {
         x = s.from.x;
         z = s.from.y;
         heading = angleLerp(s.heading, s.face, ramp(local, 0.1, 0.6));
       }
-      const hold = moving ? 0 : ramp(local, 0, 0.5) * (1 - ramp(local, s.t1 - s.t0 - 0.5, s.t1 - s.t0));
+      const hold = moving ? 0 : (s.cont ? 1 : ramp(local, 0, 0.5)) * (1 - ramp(local, dur - 0.5, dur));
       const sit = s.type === 'sit' ? hold : 0;
       const loaf = s.type === 'loaf' ? hold : 0;
+      const belly = s.type === 'belly' ? hold : 0;
+      Object.assign(now, { t: time, x, z, heading });
 
-      root.position.set(x, 0, z);
+      root.position.set(x, hop, z);
       root.rotation.y = heading;
 
       const pitch = 0.6 * sit;
-      const hipY = lerp(0.13, 0.05, Math.max(sit, loaf)) + 0.01 * Math.abs(Math.cos(gait)) * amp;
+      const hipY = lerp(lerp(0.13, 0.05, Math.max(sit, loaf)), 0.1, belly) + 0.01 * Math.abs(Math.cos(gait)) * amp;
+      const roll = Math.PI * belly + 0.18 * Math.sin(time * 2.5) * belly; // onto its back, wriggling
       pivot.position.y = hipY;
-      pivot.rotation.x = -pitch;
-      legs.bl.position.y = legs.br.position.y = hipY;
+      pivot.rotation.set(-pitch, 0, roll);
 
       const sw = Math.sin(gait) * amp;
-      const frontLen = (hipY + 0.23 * Math.sin(pitch) + 0.04 * Math.sin(pitch)) / 0.13;
-      for (const [k, dir] of [['fl', 1], ['br', 1], ['fr', -1], ['bl', -1]]) {
+      const frontLen = (hipY + 0.27 * Math.sin(pitch)) / 0.13;
+      for (const [k, dir, i] of [['fl', 1, 0], ['br', 1, 1], ['fr', -1, 2], ['bl', -1, 3]]) {
         const g = legs[k];
-        const front = k[0] === 'f';
-        g.rotation.x = dir * sw + (front ? pitch - 1.4 * loaf : -1.35 * Math.max(sit, loaf));
-        g.scale.y = front ? lerp(1, frontLen, sit) * (1 - 0.55 * loaf) : 1;
+        const kick = Math.sin(time * 7 + i * 1.7);
+        if (k[0] === 'f') {
+          g.rotation.x = lerp(dir * sw + pitch - 1.4 * loaf, -0.9 + 0.35 * kick, belly);
+          g.scale.y = lerp(lerp(1, frontLen, sit) * (1 - 0.55 * loaf), 1, belly);
+        } else {
+          // back legs hang off the root, so mirror them over by hand when rolling
+          g.position.set((k === 'bl' ? 0.045 : -0.045) * Math.cos(roll), hipY, 0);
+          g.rotation.set(lerp(dir * sw - 1.35 * Math.max(sit, loaf), -0.5 + 0.25 * kick, belly), 0, roll);
+        }
       }
 
       head.rotation.x = pitch * 0.85 + 0.15 * loaf;
-      head.rotation.y = moving ? 0 : 0.7 * Math.sin(time * 0.45 + s.look) * hold * (1 - loaf * 0.6);
+      head.rotation.y = moving ? 0 : 0.7 * Math.sin(time * 0.45 + s.look) * hold * (1 - loaf * 0.6) * (1 - belly) * (s.wary ? 0.2 : 1);
       const blink = ((time + seed) % 4.3) < 0.12 ? 0.15 : 1;
-      eyeL.scale.y = eyeR.scale.y = loaf > 0.5 && Math.sin(time * 0.3 + seed) > 0 ? 0.15 : blink;
+      const dozing = loaf > 0.5 && Math.sin(time * 0.3 + seed) > 0;
+      eyeL.scale.y = eyeR.scale.y = belly > 0.5 ? 0.3 : dozing ? 0.15 : blink;
 
+      const curl = Math.max(sit, loaf);
       const swish = Math.sin(time * (moving ? 3 : 1.4) + seed);
-      tail[0].rotation.x = lerp(moving ? 1.0 : 0.25, -0.1, Math.max(sit, loaf)) + pitch * 0.9;
-      tail[1].rotation.x = moving ? -0.35 : 0.05;
-      tail[2].rotation.x = moving ? -0.45 : 0.05;
-      tail[0].rotation.y = 0.35 * swish;
-      tail[1].rotation.y = 0.35 * swish + 0.5 * Math.max(sit, loaf);
-      tail[2].rotation.y = 0.4 * Math.sin(time * 1.4 + seed + 1) + 0.6 * Math.max(sit, loaf);
+      tail[0].rotation.x = s.flee ? 1.5 : lerp(lerp(moving ? 1.0 : 0.25, -0.1, curl) + pitch * 0.9, -0.15, belly);
+      tail[1].rotation.x = s.flee ? 0 : moving ? -0.35 : 0.05;
+      tail[2].rotation.x = s.flee ? 0 : moving ? -0.45 : 0.05;
+      tail[0].rotation.y = 0.35 * swish * (s.flee ? 0.2 : 1);
+      tail[1].rotation.y = 0.35 * swish + 0.5 * curl;
+      tail[2].rotation.y = 0.4 * Math.sin(time * 1.4 + seed + 1) + 0.6 * curl;
+
+      // little hearts float up while it's getting pets
+      hearts.forEach((h, i) => {
+        const p = (local / 1.1 + i * 0.5) % 1;
+        h.visible = belly > 0.8;
+        h.position.set(x + Math.sin(p * 6 + i * 2) * 0.05, (0.22 + 0.35 * p) * scale, z);
+        h.material.opacity = 1 - p * p;
+      });
     }
-    return { update };
+
+    // Tap reaction: roll over for pets, or bolt to the far side of the room.
+    function poke() {
+      const s = plan.at(now.t);
+      if (s.flee || s.wary) return; // already spooked
+      const moving = s.type === 'walk' || s.type === 'run';
+      plan.cut(now.t, now.x, now.z, now.heading);
+      if (s.type === 'belly') {
+        plan.idle('belly', 3.5, now.heading, { cont: true }); // more pets, stays put
+      } else if (Math.random() < friendly - (moving ? 0.35 : 0)) {
+        plan.idle('belly', 4.5 + Math.random() * 2, now.heading);
+      } else {
+        const here = new THREE.Vector2(now.x, now.z);
+        let to = null;
+        for (let i = 0; i < 12; i++) {
+          const c = spot(Math.random, here, 1.2);
+          if (c && (!to || c.distanceTo(here) > to.distanceTo(here))) to = c;
+        }
+        if (to) {
+          plan.move(to, 'run', 1.7, { flee: true });
+          plan.idle('stand', 1.8, towardCamera(to), { wary: true });
+        } else {
+          plan.idle('belly', 4.5, now.heading);
+        }
+      }
+      plan.resume();
+    }
+
+    return { update, poke, hitbox };
   }
 
   const cats = [
-    makeCat({ seed: 11, scale: 1.0, eyes: 0xd8ff3a, start: new THREE.Vector2(2.35, -1.3), firstIdle: 'sit' }),
-    makeCat({ seed: 29, scale: 0.85, eyes: 0x7dffb0, start: new THREE.Vector2(0.15, -0.95), firstIdle: 'loaf' }),
+    makeCat({ seed: 11, scale: 1.0, eyes: 0xd8ff3a, start: new THREE.Vector2(2.35, -1.3), firstIdle: 'sit', friendly: 0.75 }),
+    makeCat({ seed: 29, scale: 0.85, eyes: 0x7dffb0, start: new THREE.Vector2(0.15, -0.95), firstIdle: 'loaf', friendly: 0.3 }),
   ];
 
   // ---------------------------------------------------------------- camera & loop
@@ -658,6 +754,21 @@ export function startScene(canvas) {
       last = now;
       frame(offset + (now - start) / 1000);
     })(performance.now());
+
+    // tap (or click) a cat
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const catAt = (e) => {
+      const r = canvas.getBoundingClientRect();
+      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      const hit = raycaster.intersectObjects(cats.map((c) => c.hitbox), false)[0];
+      return hit && cats.find((c) => c.hitbox === hit.object);
+    };
+    canvas.addEventListener('click', (e) => catAt(e)?.poke());
+    canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse') canvas.style.cursor = catAt(e) ? 'pointer' : '';
+    });
   }
   return { renderer };
 }
