@@ -578,9 +578,18 @@ export function startScene(canvas) {
   });
 
   function makeCat({ seed, scale, eyes, start, firstIdle, friendly }) {
+    // tuxedo: black coat, white chest/belly, muzzle and socks
     const fur = solid(0x1c1a22, 0.18);
+    const white = solid(0xe6e6ea, 0.06);
     const eyeMat = basic({ color: eyes });
-    const nose = basic({ color: 0x5a3040 });
+    const nose = basic({ color: 0xd87890 });
+    // face: black, with a white inverted V running down to the muzzle
+    const face = lambert({ map: canvasTexture(8, 8, (g) => {
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+        const bib = y >= 4 && Math.abs(x - 3.5) <= y - 3.5;
+        px(g, x, y, bib ? shade(0xe6e6ea, 0.95 + R() * 0.08) : shade(0x1c1a22, 0.85 + R() * 0.3));
+      }
+    }) });
     const root = new THREE.Group();
     root.scale.setScalar(scale);
     scene.add(root);
@@ -588,12 +597,12 @@ export function startScene(canvas) {
     // Body pivots at the hips so sitting tips the chest up (and belly-up rolls over).
     const pivot = new THREE.Group();
     root.add(pivot);
-    box(pivot, 0.13, 0.12, 0.3, fur, 0, 0.04, 0.12);
+    box(pivot, 0.13, 0.12, 0.3, [fur, fur, fur, white, white, fur], 0, 0.04, 0.12); // white chest + belly
     const head = new THREE.Group();
     head.position.set(0, 0.11, 0.27);
     pivot.add(head);
-    box(head, 0.12, 0.1, 0.1, fur, 0, 0, 0);
-    box(head, 0.06, 0.04, 0.03, fur, 0, -0.025, 0.06);
+    box(head, 0.12, 0.1, 0.1, [fur, fur, fur, white, face, fur], 0, 0, 0);
+    box(head, 0.06, 0.04, 0.03, white, 0, -0.025, 0.06);
     box(head, 0.014, 0.01, 0.006, nose, 0, -0.008, 0.077);
     for (const x of [-0.038, 0.038]) {
       const ear = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.06, 4), fur);
@@ -619,7 +628,8 @@ export function startScene(canvas) {
       const g = new THREE.Group();
       g.position.set(x, front ? 0 : 0.13, z);
       (front ? pivot : root).add(g);
-      box(g, 0.035, 0.13, 0.04, fur, 0, -0.065, 0);
+      box(g, 0.035, 0.1, 0.04, fur, 0, -0.05, 0);
+      box(g, 0.037, 0.035, 0.045, white, 0, -0.1125, 0.002); // white sock
       return g;
     };
     const legs = {
@@ -871,8 +881,8 @@ export function startScene(canvas) {
     const wide = clamp01((aspect - 1) / 0.6);
     const drift = reduceMotion ? 0 : 1;
     camera.position.set(
-      lerp(1.5, -0.5, wide) + 0.25 * Math.sin(t * 0.11) * drift,
-      1.5 + 0.06 * Math.sin(t * 0.17) * drift,
+      lerp(1.5, -0.5, wide) + 0.125 * Math.sin(t * 0.11) * drift,
+      1.5 + 0.03 * Math.sin(t * 0.17) * drift,
       lerp(2.4, 2.0, wide),
     );
     camera.lookAt(lerp(1.15, 0.2, wide), 0.95, -1.7);
