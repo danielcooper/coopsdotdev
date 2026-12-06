@@ -315,9 +315,9 @@ export function startScene(canvas) {
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.27), basic({ map: screenTex }));
   screen.position.set(0, 0.99, 0.125);
   desk.add(screen);
-  box(desk, 0.18, 0.4, 0.42, beige, -0.58, 0.97, -0.08); // tower
-  box(desk, 0.12, 0.012, 0.004, solid(0x404040), -0.58, 1.08, 0.13);
-  box(desk, 0.02, 0.02, 0.004, basic({ color: 0x40ff60 }), -0.62, 0.84, 0.13);
+  box(desk, 0.18, 0.4, 0.42, beige, -0.55, 0.21, -0.05); // tower, on the floor under the desk
+  box(desk, 0.12, 0.012, 0.004, solid(0x404040), -0.55, 0.33, 0.162);
+  box(desk, 0.02, 0.02, 0.004, basic({ color: 0x40ff60 }), -0.59, 0.08, 0.162);
   const keyTex = canvasTexture(24, 8, (g) => {
     g.fillStyle = '#8f8670'; g.fillRect(0, 0, 24, 8);
     for (let y = 1; y < 7; y += 2) for (let x = 1; x < 23; x += 2) px(g, x, y, '#ddd4bc');
@@ -345,6 +345,9 @@ export function startScene(canvas) {
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 4), basic({ color: 0xfff0b0 }));
   bulb.position.set(-0.6, 1.13, 0.08);
   desk.add(bulb);
+  const lampHit = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.55, 0.32), new THREE.MeshBasicMaterial({ visible: false }));
+  lampHit.position.set(-0.6, 1.0, 0.03); // tap target around the whole lamp
+  desk.add(lampHit);
 
   // plant
   const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.11, 0.28, 7), solid(0xb5633a, 0.1));
@@ -489,6 +492,7 @@ export function startScene(canvas) {
     [-2.3, -1.0, -2.95, -2.4], // bookshelf
     [2.2, 2.7, -2.7, -2.2], // plant
     [0.8, 1.6, -2.15, -1.05], // the guy, his chair and his feet
+    [0.5, 0.85, -2.7, -2.05], // PC tower under the desk
   ];
   const blocked = (x, z) => obstacles.some(([a, b, c, d]) => x > a && x < b && z > c && z < d);
   const clearPath = (p, q) => {
@@ -774,6 +778,15 @@ export function startScene(canvas) {
   let shownHours = picked ? LOOKS[picked].clock : realHours();
   let spin = null; // the hands racing forward to a newly picked time
 
+  // The lamp follows the time of day until it's tapped; then it stays as the visitor left it.
+  let lampSwitch = null;
+  let lampAuto = 0;
+  let flickAt = -Infinity;
+  function tapLamp() {
+    lampSwitch = !(lampSwitch ?? lampAuto > 0.5);
+    if (lampSwitch) flickAt = performance.now();
+  }
+
   function setLook(next, instant) {
     if (next === look) return;
     fade.from = look;
@@ -812,7 +825,11 @@ export function startScene(canvas) {
     mix(moon.color, A.sun, B.sun, k);
     moon.intensity = lerp(A.sunI, B.sunI, k);
     fill.intensity = lerp(A.fill, B.fill, k);
-    lamp.intensity = lerp(A.lamp, B.lamp, k);
+    lampAuto = lerp(A.lamp, B.lamp, k);
+    const flick = now - flickAt; // a couple of quick flickers as the bulb catches
+    lamp.intensity = lampSwitch === null ? lampAuto
+      : !lampSwitch || (flick < 240 && Math.floor(flick / 60) % 2) ? 0
+      : Math.max(lampAuto, 2.6);
     bulb.material.color.set(lamp.intensity > 0.5 ? 0xfff0b0 : 0x7a7460);
     skyBack.material.map = skyTextures[fade.from];
     skyFront.material.map = skyTextures[look];
@@ -883,21 +900,22 @@ export function startScene(canvas) {
     })(performance.now());
   }
 
-  // tap (or click) a cat or the clock
+  // tap (or click) a cat, the clock or the lamp
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const hitAt = (e) => {
     const r = canvas.getBoundingClientRect();
     ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
-    const hit = raycaster.intersectObjects([clockHit, ...cats.map((c) => c.hitbox)], false)[0]?.object;
+    const hit = raycaster.intersectObjects([clockHit, lampHit, ...cats.map((c) => c.hitbox)], false)[0]?.object;
     // cats only react while the scene is running
-    return hit === clockHit || !frozen ? hit : undefined;
+    return hit === clockHit || hit === lampHit || !frozen ? hit : undefined;
   };
   canvas.addEventListener('click', (e) => {
     const hit = hitAt(e);
-    if (hit === clockHit) {
-      tapClock(frozen);
+    if (hit === clockHit || hit === lampHit) {
+      if (hit === clockHit) tapClock(frozen);
+      else tapLamp();
       if (frozen) frame(restTime);
     } else if (hit) {
       cats.find((c) => c.hitbox === hit).poke();
