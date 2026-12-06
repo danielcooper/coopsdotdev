@@ -22,6 +22,7 @@ const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
 const lerp = (a, b, t) => a + (b - a) * t;
 const ramp = (t, a, b) => smooth((t - a) / (b - a));
 const bump = (t, a, b, r) => ramp(t, a, a + r) * (1 - ramp(t, b - r, b));
+const TAU = Math.PI * 2;
 
 function shade(hex, f) {
   const c = (s) => Math.max(0, Math.min(255, Math.round(((hex >> s) & 255) * f)));
@@ -83,7 +84,8 @@ export function startScene(canvas) {
   const camera = new THREE.PerspectiveCamera(50, 4 / 3, 0.1, 40);
 
   // --- lights: moonlight through the window, a warm desk lamp, the monitor glow
-  scene.add(new THREE.HemisphereLight(0x5a64a8, 0x1c1424, 1.1));
+  const hemi = new THREE.HemisphereLight(0x5a64a8, 0x1c1424, 1.1);
+  scene.add(hemi);
   const moon = new THREE.DirectionalLight(0x8fa6ff, 1.3);
   moon.position.set(2.5, 3.5, -5);
   moon.target.position.set(0.6, 0, -0.8);
@@ -132,31 +134,91 @@ export function startScene(canvas) {
   box(scene, 12, 0.12, 0.03, trim, 0, 0.06, -2.88);
   box(scene, 0.03, 0.12, 6, trim, 3.08, 0.06, 0.1);
 
-  // window with a night sky
-  const skyTex = canvasTexture(32, 24, (g) => {
-    for (let y = 0; y < 24; y++) {
-      g.fillStyle = shade(0x0d1848, 1 + (y / 24) * 0.9);
-      g.fillRect(0, y, 32, 1);
-    }
-    for (let i = 0; i < 14; i++) px(g, Math.floor(R() * 32), Math.floor(R() * 14), '#cfd8ff');
-    g.fillStyle = '#f4f0d0';
-    g.fillRect(23, 4, 4, 4);
-    g.fillRect(22, 5, 6, 2);
-    g.fillStyle = '#0d1848';
-    g.fillRect(25, 4, 2, 2);
-    for (let x = 0, b = 0; x < 32; x += 3 + b) {
-      b = Math.floor(R() * 3);
-      const h = 4 + Math.floor(R() * 7);
-      g.fillStyle = '#070a1e';
-      g.fillRect(x, 24 - h, 3 + b, h);
-      for (let wy = 24 - h + 1; wy < 23; wy += 2) for (let wx = x + 1; wx < x + 2 + b; wx += 2) {
-        if (R() < 0.35) px(g, wx, wy, '#ffd36a');
+  // window: one skyline under four skies. (R is consumed in the same order as the
+  // original night sky, so the rest of the room's textures come out unchanged.)
+  const stars = Array.from({ length: 14 }, () => [Math.floor(R() * 32), Math.floor(R() * 14)]);
+  const skyline = [];
+  for (let x = 0, b = 0; x < 32; x += 3 + b) {
+    b = Math.floor(R() * 3);
+    const h = 4 + Math.floor(R() * 7);
+    const windows = [];
+    for (let wy = 24 - h + 1; wy < 23; wy += 2) for (let wx = x + 1; wx < x + 2 + b; wx += 2) windows.push([wx, wy, R()]);
+    skyline.push({ x, w: 3 + b, h, windows });
+  }
+  const mixHex = (a, b, k) => {
+    const c = (s) => Math.round(((a >> s) & 255) * (1 - k) + ((b >> s) & 255) * k);
+    return `rgb(${c(16)},${c(8)},${c(0)})`;
+  };
+  const SKIES = {
+    dawn: { row: (y) => (y < 12 ? mixHex(0x2a2a6a, 0xc86a8a, y / 12) : mixHex(0xc86a8a, 0xffb070, (y - 12) / 11)), stars: 4, sun: [8, 19, 3, '#ffe2a0'], city: '#2a1a3a', lit: 0.12, glass: '#ffd36a' },
+    day: { row: (y) => mixHex(0x3f86dc, 0xb4dcff, y / 23), sun: [25, 4, 2, '#fff6c0'], clouds: true, city: '#5e6c88', lit: 0.3, glass: '#b8d4f0' },
+    dusk: { row: (y) => (y < 12 ? mixHex(0x24164c, 0xa83a5a, y / 12) : mixHex(0xa83a5a, 0xff8a3a, (y - 12) / 11)), stars: 3, sun: [21, 19, 3, '#ff6a3a'], city: '#1a0e24', lit: 0.45, glass: '#ffd36a' },
+    night: { row: (y) => shade(0x0d1848, 1 + (y / 24) * 0.9), stars: 14, moon: true, city: '#070a1e', lit: 0.35, glass: '#ffd36a' },
+  };
+  const skyTextures = {};
+  for (const [kind, S] of Object.entries(SKIES)) {
+    skyTextures[kind] = canvasTexture(32, 24, (g) => {
+      for (let y = 0; y < 24; y++) { g.fillStyle = S.row(y); g.fillRect(0, y, 32, 1); }
+      for (const [x, y] of stars.slice(0, S.stars || 0)) px(g, x, y, '#cfd8ff');
+      if (S.moon) {
+        g.fillStyle = '#f4f0d0'; g.fillRect(23, 4, 4, 4); g.fillRect(22, 5, 6, 2);
+        g.fillStyle = '#0d1848'; g.fillRect(25, 4, 2, 2);
       }
+      if (S.sun) {
+        const [cx, cy, r, c] = S.sun;
+        for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r + 1) px(g, cx + dx, cy + dy, c);
+      }
+      if (S.clouds) {
+        g.fillStyle = '#ffffff';
+        for (const [cx, cy, w] of [[3, 5, 7], [13, 9, 8], [21, 12, 5]]) { g.fillRect(cx, cy, w, 2); g.fillRect(cx + 2, cy - 1, w - 4, 1); }
+      }
+      for (const b of skyline) {
+        g.fillStyle = S.city;
+        g.fillRect(b.x, 24 - b.h, b.w, b.h);
+        for (const [wx, wy, r] of b.windows) if (r < S.lit) px(g, wx, wy, S.glass);
+      }
+    });
+  }
+  // two layers so one sky can fade into the next
+  const skyBack = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.85), basic({ map: skyTextures.night, fog: false }));
+  skyBack.position.set(1.2, 1.78, -2.895);
+  const skyFront = new THREE.Mesh(skyBack.geometry, basic({ map: skyTextures.night, fog: false, transparent: true, opacity: 0 }));
+  skyFront.position.set(1.2, 1.78, -2.893);
+  scene.add(skyBack, skyFront);
+
+  // wall clock, between the poster and the window (tap it to change the time of day)
+  const clock = new THREE.Group();
+  clock.position.set(0.3, 2.0, -2.9);
+  scene.add(clock);
+  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.05, 12), solid(0x24242c, 0.1));
+  rim.rotation.x = Math.PI / 2;
+  rim.position.z = 0.025;
+  clock.add(rim);
+  const clockFace = new THREE.Mesh(new THREE.CircleGeometry(0.17, 12), lambert({ map: canvasTexture(32, 32, (g) => {
+    for (let y = 0; y < 32; y++) for (let x = 0; x < 32; x++) px(g, x, y, shade(0xe8e0c8, 0.96 + R() * 0.08));
+    g.fillStyle = '#2a2a30';
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * TAU;
+      const big = i % 3 === 0 ? 2 : 1;
+      g.fillRect(Math.round(15.5 + Math.sin(a) * 12.5 - big / 2), Math.round(15.5 - Math.cos(a) * 12.5 - big / 2), big, big);
     }
-  });
-  const sky = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.85), basic({ map: skyTex, fog: false }));
-  sky.position.set(1.2, 1.78, -2.895);
-  scene.add(sky);
+  }) }));
+  clockFace.position.z = 0.051;
+  clock.add(clockFace);
+  const handMat = solid(0x1c1c24, 0.05);
+  const hand = (len, w, mat, z) => {
+    const g = new THREE.Group();
+    g.position.z = z;
+    clock.add(g);
+    box(g, w, len, 0.006, mat, 0, len / 2 - 0.02, 0);
+    return g;
+  };
+  const hourHand = hand(0.1, 0.024, handMat, 0.056);
+  const minuteHand = hand(0.14, 0.016, handMat, 0.063);
+  const secondHand = hand(0.15, 0.008, basic({ color: 0xd03030 }), 0.07);
+  box(clock, 0.026, 0.026, 0.01, handMat, 0, 0, 0.076);
+  const clockHit = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.3), new THREE.MeshBasicMaterial({ visible: false }));
+  clock.add(clockHit);
   const frameMat = solid(0xd8d0c0, 0.05);
   box(scene, 1.22, 0.07, 0.08, frameMat, 1.2, 2.2, -2.87);
   box(scene, 1.22, 0.07, 0.08, frameMat, 1.2, 1.36, -2.87);
@@ -335,73 +397,55 @@ export function startScene(canvas) {
   const jeans = solid(0x3a5282, 0.12);
   const shoe = solid(0x262222, 0.1);
 
-  const guy = { root: new THREE.Group() };
-  scene.add(guy.root);
-  guy.hips = new THREE.Group();
-  guy.root.add(guy.hips);
-  box(guy.hips, 0.36, 0.16, 0.22, jeans, 0, 0.03, 0);
-  guy.spine = new THREE.Group();
-  guy.hips.add(guy.spine);
-  box(guy.spine, 0.4, 0.5, 0.22, plaid, 0, 0.32, 0);
-  box(guy.spine, 0.1, 0.06, 0.1, skinMat, 0, 0.6, 0);
-  guy.neck = new THREE.Group();
-  guy.neck.position.y = 0.6;
-  guy.spine.add(guy.neck);
-  box(guy.neck, 0.22, 0.26, 0.24, [skinMat, skinMat, hairMat, skinMat, faceMat, hairMat], 0, 0.15, 0);
-  box(guy.neck, 0.24, 0.07, 0.26, hairMat, 0, 0.3, -0.005);
-  box(guy.neck, 0.24, 0.16, 0.05, hairMat, 0, 0.21, -0.115);
-
-  const limb = (parent, side, y, upper, lower, end, upperLen, lowerLen, sizes) => {
-    const joint = new THREE.Group();
-    joint.position.set(side, y, 0);
-    parent.add(joint);
-    box(joint, sizes[0], upperLen, sizes[1], upper, 0, -upperLen / 2, 0);
-    const mid = new THREE.Group();
-    mid.position.y = -upperLen;
-    joint.add(mid);
-    box(mid, sizes[2], lowerLen, sizes[3], lower, 0, -lowerLen / 2, 0);
-    return { joint, mid };
-  };
-  const arm = (side) => {
-    const a = limb(guy.spine, side, 0.52, plaid, skinMat, null, 0.29, 0.25, [0.11, 0.12, 0.09, 0.09]);
-    box(a.mid, 0.08, 0.08, 0.09, skinMat, 0, -0.29, 0.01);
-    return a;
-  };
-  const leg = (side) => {
-    const l = limb(guy.hips, side, 0, jeans, jeans, null, 0.45, 0.44, [0.16, 0.18, 0.14, 0.15]);
-    box(l.mid, 0.14, 0.07, 0.25, shoe, 0, -0.45, 0.04);
-    return l;
-  };
-  guy.lArm = arm(0.26);
-  guy.rArm = arm(-0.26);
-  guy.lLeg = leg(0.1);
-  guy.rLeg = leg(-0.1);
-
-  // ---------------------------------------------------------------- the guy at work
-
-  // He's already settled in at the desk, typing.
+  // He only ever sits at the desk with his back to us, so the legs and upper
+  // arms are fixed boxes; just the forearms (typing) and head (glancing) move.
+  const guy = new THREE.Group();
+  guy.position.set(1.2, 0, -1.61);
+  guy.rotation.y = Math.PI; // face the desk
+  scene.add(guy);
   chair.position.set(1.2, 0, -1.54);
-  guy.root.position.set(1.2, 0, -1.61);
-  guy.root.rotation.y = Math.PI;
-  guy.hips.position.y = 0.505;
-  guy.spine.rotation.x = 0.14;
-  for (const l of [guy.lLeg, guy.rLeg]) {
-    l.joint.rotation.x = -Math.PI / 2;
-    l.mid.rotation.x = Math.PI / 2;
+
+  const SEAT = 0.505; // hip height
+  box(guy, 0.36, 0.16, 0.48, jeans, 0, SEAT + 0.03, 0.2); // lap
+  for (const x of [-0.1, 0.1]) {
+    box(guy, 0.14, 0.44, 0.15, jeans, x, SEAT - 0.22, 0.45); // shin
+    box(guy, 0.14, 0.07, 0.25, shoe, x, 0.035, 0.49); // shoe
   }
-  guy.lArm.joint.rotation.z = -0.12;
-  guy.rArm.joint.rotation.z = 0.12;
+
+  const torso = new THREE.Group(); // leaning in towards the screen
+  torso.position.y = SEAT;
+  torso.rotation.x = 0.14;
+  guy.add(torso);
+  box(torso, 0.4, 0.5, 0.22, plaid, 0, 0.32, 0);
+  box(torso, 0.1, 0.06, 0.1, skinMat, 0, 0.6, 0);
+
+  const head = new THREE.Group();
+  head.position.y = 0.6;
+  torso.add(head);
+  box(head, 0.22, 0.26, 0.24, [skinMat, skinMat, hairMat, skinMat, faceMat, hairMat], 0, 0.15, 0);
+  box(head, 0.24, 0.07, 0.26, hairMat, 0, 0.3, -0.005);
+  box(head, 0.24, 0.16, 0.05, hairMat, 0, 0.21, -0.115);
+
+  const forearms = [0.26, -0.26].map((x) => {
+    const shoulder = new THREE.Group();
+    shoulder.position.set(x, 0.52, 0);
+    shoulder.rotation.set(-0.95, 0, -0.12 * Math.sign(x)); // reaching for the keyboard
+    torso.add(shoulder);
+    box(shoulder, 0.11, 0.29, 0.12, plaid, 0, -0.145, 0);
+    const elbow = new THREE.Group();
+    elbow.position.y = -0.29;
+    shoulder.add(elbow);
+    box(elbow, 0.09, 0.25, 0.09, skinMat, 0, -0.125, 0);
+    box(elbow, 0.08, 0.08, 0.09, skinMat, 0, -0.29, 0.01);
+    return elbow;
+  });
 
   function pose(t) {
     // types in bursts; every so often glances over his shoulder at the viewer
     const burst = Math.sin(t * 1.4) > -0.4 ? 1 : 0.15;
+    forearms.forEach((f, i) => { f.rotation.x = -0.95 + 0.09 * Math.sin(t * 19 + i * 2.1) * burst; });
     const glance = bump(t % 15, 11, 12.8, 0.35);
-    for (const [a, o] of [[guy.lArm, 0], [guy.rArm, 2.1]]) {
-      a.joint.rotation.x = -0.95;
-      a.mid.rotation.x = -0.95 + 0.09 * Math.sin(t * 19 + o) * burst;
-    }
-    guy.neck.rotation.x = 0.12 * (1 - glance);
-    guy.neck.rotation.y = 1.05 * glance;
+    head.rotation.set(0.12 * (1 - glance), 1.05 * glance, 0);
   }
 
   // ---------------------------------------------------------------- monitor
@@ -437,7 +481,6 @@ export function startScene(canvas) {
 
   // ---------------------------------------------------------------- cats
 
-  const TAU = Math.PI * 2;
   const angleLerp = (a, b, k) => a + ((((b - a) % TAU) + TAU * 1.5) % TAU - Math.PI) * k;
 
   // Floor rectangles cats steer around: [minX, maxX, minZ, maxZ]
@@ -705,6 +748,89 @@ export function startScene(canvas) {
     makeCat({ seed: 29, scale: 0.85, eyes: 0x7dffb0, start: new THREE.Vector2(0.15, -0.95), firstIdle: 'loaf', friendly: 0.3 }),
   ];
 
+  // ---------------------------------------------------------------- time of day
+
+  // Lighting per look; `clock` is the time the hands show when the visitor picks it.
+  const LOOKS = {
+    dawn: { bg: 0x1a1024, sky: 0x9a7aa8, ground: 0x2a1c24, hemi: 1.25, sun: 0xffa888, sunI: 1.6, fill: 0.5, lamp: 1.6, clock: 6.25 },
+    day: { bg: 0x241e2a, sky: 0xbac6e4, ground: 0x3a2c26, hemi: 1.7, sun: 0xfff0d6, sunI: 2.4, fill: 0.7, lamp: 0, clock: 12.5 },
+    dusk: { bg: 0x180c1c, sky: 0x9a6070, ground: 0x24141c, hemi: 1.2, sun: 0xff8850, sunI: 1.7, fill: 0.5, lamp: 3.0, clock: 18.25 },
+    night: { bg: 0x0a0818, sky: 0x5a64a8, ground: 0x1c1424, hemi: 1.1, sun: 0x8fa6ff, sunI: 1.3, fill: 0.6, lamp: 3.2, clock: 23.5 },
+  };
+  const ORDER = ['dawn', 'day', 'dusk', 'night'];
+  const periodOf = (h) => (h < 5 ? 'night' : h < 7.5 ? 'dawn' : h < 17 ? 'day' : h < 19.5 ? 'dusk' : 'night');
+  const realHours = () => {
+    const d = new Date();
+    return d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
+  };
+
+  // `picked` is null while following the real clock. Each tap on the clock steps to
+  // the next look; after going all the way round, the next tap goes back to live.
+  // ?sky=dawn|day|dusk|night starts on a given look (handy for screenshots).
+  let picked = LOOKS[params.get('sky')] ? params.get('sky') : null;
+  let taps = 0;
+  let look = picked ?? periodOf(realHours());
+  const fade = { from: look, start: -Infinity };
+  let shownHours = picked ? LOOKS[picked].clock : realHours();
+  let spin = null; // the hands racing forward to a newly picked time
+
+  function setLook(next, instant) {
+    if (next === look) return;
+    fade.from = look;
+    fade.start = instant ? -Infinity : performance.now();
+    look = next;
+  }
+
+  function tapClock(instant) {
+    const live = periodOf(realHours());
+    if (picked === null) { picked = ORDER[(ORDER.indexOf(live) + 1) % 4]; taps = 1; }
+    else if (taps >= 3) picked = null;
+    else { picked = ORDER[(ORDER.indexOf(picked) + 1) % 4]; taps++; }
+    const target = picked ? LOOKS[picked].clock : realHours();
+    let to = target;
+    while (to <= shownHours) to += 12; // always spin forwards
+    if (instant) shownHours = target;
+    else spin = { from: shownHours, to, start: performance.now() };
+    setLook(picked ?? live, instant);
+  }
+
+  const cA = new THREE.Color();
+  const cB = new THREE.Color();
+  const mix = (out, a, b, k) => out.lerpColors(cA.set(a), cB.set(b), k);
+
+  function updateDaylight() {
+    const now = performance.now();
+    if (picked === null) setLook(periodOf(realHours()));
+    const k = smooth((now - fade.start) / 1500);
+    const A = LOOKS[fade.from];
+    const B = LOOKS[look];
+    mix(scene.background, A.bg, B.bg, k);
+    scene.fog.color.copy(scene.background);
+    mix(hemi.color, A.sky, B.sky, k);
+    mix(hemi.groundColor, A.ground, B.ground, k);
+    hemi.intensity = lerp(A.hemi, B.hemi, k);
+    mix(moon.color, A.sun, B.sun, k);
+    moon.intensity = lerp(A.sunI, B.sunI, k);
+    fill.intensity = lerp(A.fill, B.fill, k);
+    lamp.intensity = lerp(A.lamp, B.lamp, k);
+    bulb.material.color.set(lamp.intensity > 0.5 ? 0xfff0b0 : 0x7a7460);
+    skyBack.material.map = skyTextures[fade.from];
+    skyFront.material.map = skyTextures[look];
+    skyFront.material.opacity = k;
+
+    if (spin) {
+      const s = smooth((now - spin.start) / 1400);
+      shownHours = lerp(spin.from, spin.to, s);
+      if (s >= 1) { shownHours = spin.to % 24; spin = null; }
+    } else if (picked === null) {
+      shownHours = realHours();
+    }
+    hourHand.rotation.z = -((shownHours % 12) / 12) * TAU;
+    minuteHand.rotation.z = -(shownHours % 1) * TAU;
+    secondHand.rotation.z = -(Math.floor((shownHours * 3600) % 60) / 60) * TAU;
+    secondHand.visible = picked === null && !spin; // no ticking while unlocked
+  }
+
   // ---------------------------------------------------------------- camera & loop
 
   let aspect = 1;
@@ -722,6 +848,7 @@ export function startScene(canvas) {
     pose(t);
     for (const cat of cats) cat.update(t);
     drawScreen(t);
+    updateDaylight();
     glow.intensity = 1.8 + 0.25 * Math.sin(t * 37) * Math.sin(t * 3);
     // wide screens: push the desk right to leave room for the menu on the left
     const wide = clamp01((aspect - 1) / 0.6);
@@ -754,21 +881,32 @@ export function startScene(canvas) {
       last = now;
       frame(offset + (now - start) / 1000);
     })(performance.now());
-
-    // tap (or click) a cat
-    const raycaster = new THREE.Raycaster();
-    const ndc = new THREE.Vector2();
-    const catAt = (e) => {
-      const r = canvas.getBoundingClientRect();
-      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-      raycaster.setFromCamera(ndc, camera);
-      const hit = raycaster.intersectObjects(cats.map((c) => c.hitbox), false)[0];
-      return hit && cats.find((c) => c.hitbox === hit.object);
-    };
-    canvas.addEventListener('click', (e) => catAt(e)?.poke());
-    canvas.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'mouse') canvas.style.cursor = catAt(e) ? 'pointer' : '';
-    });
   }
+
+  // tap (or click) a cat or the clock
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const hitAt = (e) => {
+    const r = canvas.getBoundingClientRect();
+    ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    raycaster.setFromCamera(ndc, camera);
+    const hit = raycaster.intersectObjects([clockHit, ...cats.map((c) => c.hitbox)], false)[0]?.object;
+    // cats only react while the scene is running
+    return hit === clockHit || !frozen ? hit : undefined;
+  };
+  canvas.addEventListener('click', (e) => {
+    const hit = hitAt(e);
+    if (hit === clockHit) {
+      tapClock(frozen);
+      if (frozen) frame(restTime);
+    } else if (hit) {
+      cats.find((c) => c.hitbox === hit).poke();
+    }
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse') canvas.style.cursor = hitAt(e) ? 'pointer' : '';
+  });
+  // with reduced motion the scene is a still, so redraw now and then to keep the clock right
+  if (reduceMotion && !params.has('freeze')) setInterval(() => frame(restTime), 20000);
   return { renderer };
 }
